@@ -1,0 +1,88 @@
+<!DOCTYPE html><html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Mote</title><style>/*STYLE*/
+/*PANELS*/
+/*FEATURES*/</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="mark" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#111"/>
+<g fill="none" stroke="white" stroke-width="5.8" stroke-linecap="round">
+<path d="M12 39L22 19M22 45L35 19M35 45L48 19M48 45L53 35"/>
+</g></symbol>
+</defs></svg>
+<div id="controls" class="drag">
+  <div class="lights"><button data-action="close" title="Close">×</button><button data-action="minimize" title="Minimize">−</button><button data-action="maximize" title="Maximize or restore">⤢</button></div>
+  <div class="brand"><i class="logo"></i>Mote</div>
+  <button data-action="collapse" class="icon" title="Toggle sidebar (Ctrl+B)" data-icon="panel"></button>
+</div>
+<div id="win"><button data-action="minimize" title="Minimize" data-icon="min"></button><button data-action="maximize" title="Maximize" data-icon="max"></button><button data-action="close" title="Close" data-icon="x"></button></div>
+<aside>
+  <div class="side-top"><button class="new" data-action="new" title="New chat (Ctrl+N)" data-icon="plus">New chat</button></div>
+  <div class="nav block">
+    <h3>Workspace</h3>
+    <button data-action="search" data-icon="search">Search chats<kbd>Ctrl K</kbd></button>
+    <button data-action="models" data-icon="box">Model library</button>
+    <button data-action="downloads" data-icon="download">Downloads<kbd id="dlBadge"></kbd></button>
+    <button data-action="prompts" data-icon="book">Prompt library</button>
+  </div>
+  <div class="block recent">
+    <button id="recents" data-action="recents"><h3>Recent chats</h3><i data-icon="down"></i></button>
+    <div id="history"></div>
+  </div>
+  <div class="side-bottom">
+    <button id="machine" data-action="performance"><span class="row"><i data-icon="cpu"></i><strong>This PC</strong><span id="cpu">CPU</span></span><span id="meter"></span><span id="ram"></span></button>
+    <button data-action="settings" data-icon="gear">Settings<kbd>Ctrl ,</kbd></button>
+  </div>
+</aside>
+<main>
+  <header class="drag">
+    <div class="crumb"><span>Workspace</span><span class="slash">/</span><b id="title">New chat</b></div>
+    <button class="picker" data-action="models"><i class="logo"></i><strong class="model">Select model</strong><span id="ctx"></span><i data-icon="down"></i></button>
+    <div class="tools"><button data-action="performance" id="status"><i class="dot"></i>Offline</button><button class="icon" id="export" data-action="export" title="Export chat as Markdown (Ctrl+E)" data-icon="export" hidden></button><button class="icon" data-action="theme" title="Toggle dark mode" data-icon="moon"></button><button class="icon" data-action="settings" title="Settings" data-icon="sliders"></button></div>
+  </header>
+  <section id="page" hidden></section>
+  <section id="screen">
+    <div id="home">
+      <div class="logo"></div>
+      <h1>Mote</h1>
+      <p id="hint">Chat with a local model. Everything stays on this PC.</p>
+      <div id="modes"></div>
+      <div id="cards"></div>
+    </div>
+    <div id="thread" hidden></div>
+  </section>
+  <div class="foot">
+    <div id="composer">
+      <div class="aura" aria-hidden="true"></div>
+      <div class="bar">
+        <button class="model-mini" data-action="models"><i class="logo"></i><strong class="model">Select model</strong><i data-icon="down"></i></button>
+        <span class="separator"></span>
+        <button data-action="modePicker" id="style">General</button>
+        <button id="context" data-action="performance"></button>
+      </div>
+      <div id="file" hidden></div>
+      <textarea id="prompt" rows="2" maxlength="524288" placeholder="Ask anything…" spellcheck="false" aria-label="Message Mote"></textarea>
+      <div class="bar bottom">
+        <button class="icon" data-action="attach" title="Attach a text file" data-icon="clip"></button>
+        <button class="icon" data-action="prompts" title="Prompt library" data-icon="book"></button>
+        <span class="separator"></span>
+        <span class="shortcut"><kbd>Shift</kbd> + <kbd>Enter</kbd> for new line</span>
+        <button id="private" data-action="private" aria-pressed="false" title="Keep the next chat out of history">Temporary<i></i></button>
+        <button id="mic" data-action="voice" aria-label="Voice input" aria-pressed="false" title="Voice input (Ctrl+M)"></button>
+        <button id="send" data-action="send" aria-label="Send message" title="Send (Enter)"></button>
+      </div>
+    </div>
+    <div class="caption" id="caption">Mote runs offline. Check important answers.</div>
+  </div>
+</main>
+<dialog><div class="dialog-title"><h2></h2><button class="icon" data-icon="x" data-action="dismiss" title="Close dialog"></button></div><div id="body"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>/*SCRIPT*/
+/*MARKDOWN*/
+/*VOICE*/
+/*PAGES*/</script>
+</body></html>

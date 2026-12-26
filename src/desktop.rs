@@ -1,0 +1,438 @@
+use crate::{
+    engine::{self, Engine, Request},
+    hub, voice,
+};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::Read,
+    path::{Path, PathBuf},
+    thread,
+};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    platform::windows::WindowBuilderExtWindows,
+    window::{Icon, WindowBuilder},
+};
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use wry::{DragDropEvent, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+
+enum Action {
+    Input(Value),
+    Output(Value),
+    Import(Vec<PathBuf>),
+}
+type Proxy = EventLoopProxy<Action>;
+fn output(proxy: &Proxy, v: Value) {
+    let _ = proxy.send_event(Action::Output(v));
+}
+fn notice(proxy: &Proxy, message: impl ToString) {
+    output(proxy, json!({"type":"notice","text":message.to_string()}));
+}
+fn memory() -> Value {
+    let mut s = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as _,
+        ..Default::default()
+    };
+    unsafe {
+        GlobalMemoryStatusEx(&mut s);
+    }
+    json!({"type":"memory","total":s.ullTotalPhys,"available":s.ullAvailPhys})
+}
+fn describe(path: &Path) -> Option<Value> {
+    if !path.extension()?.eq_ignore_ascii_case("gguf") || !path.is_file() {
+        return None;
+    }
+    let header = crate::gguf::inspect(path)?;
+    Some(
+        json!({"path":path,"name":path.file_stem()?.to_string_lossy(),"size":path.metadata().ok()?.len(),"context":header.context,"adapter":header.adapter}),
+    )
+}
+fn scan(dir: &Path, extra: &[PathBuf]) -> Vec<Value> {
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir.join("models"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    paths.sort();
+    for item in extra {
+        if !paths.contains(item) {
+            paths.push(item.clone());
+        }
+    }
+    paths.iter().filter_map(|p| describe(p)).collect()
+}
+fn save(path: &Path, value: &Value) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, serde_json::to_vec(value)?)?;
+    fs::rename(tmp, path)
+}
+const ATTACH_LIMIT: u64 = 1024 * 1024;
+const OFFLINE: &str = "Offline mode is on. Turn on model downloads in Settings > Privacy to use the internet.";
+fn read_text(path: &Path) -> Result<Value, String> {
+    let mut bytes = vec![];
+    fs::File::open(path)
+        .and_then(|file| file.take(ATTACH_LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > ATTACH_LIMIT {
+        return Err("Choose a text file smaller than 1 MB.".into());
+    }
+    if bytes.contains(&0) {
+        return Err("This looks like a binary file. Attach text or source code.".into());
+    }
+    let content = String::from_utf8(bytes).map_err(|_| "Choose a UTF-8 text file.")?;
+    Ok(
+        json!({"type":"attach","name":path.file_name().unwrap().to_string_lossy(),"content":content}),
+    )
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut dir = env::current_exe()?.parent().unwrap().to_owned();
+    if !dir.join("runtime").exists() && dir.ends_with("target/release") {
+        dir = dir.parent().unwrap().parent().unwrap().join("Mote");
+    }
+    let data =
+        PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA")?).join("Mote");
+    fs::create_dir_all(&data)?;
+    let history = data.join("workspace.json");
+    let index = data.join("library.json");
+    let mut extra: Vec<PathBuf> = fs::read(&index)
+        .ok()
+        .and_then(|s| serde_json::from_slice(&s).ok())
+        .unwrap_or_default();
+    let mut models = scan(&dir, &extra);
+    let mut engine = Engine::default();
+    let mut download = hub::Download::default();
+    let mut voice = voice::Voice::default();
+    // Internet access stays off unless the user turns on model downloads.
+    let mut online = fs::read(&history)
+        .ok()
+        .and_then(|s| serde_json::from_slice::<Value>(&s).ok())
+        .is_some_and(|s| s["settings"]["online"] == true);
+    let events = EventLoopBuilder::<Action>::with_user_event().build();
+    let proxy = events.create_proxy();
+    let ipc = proxy.clone();
+    let drag = proxy.clone();
+    let icon = Icon::from_rgba(include_bytes!("../ui/mote.rgba").to_vec(), 128, 128)?;
+    let (w, h) = events
+        .primary_monitor()
+        .map(|m| {
+            let s = m.size().to_logical::<f64>(m.scale_factor());
+            ((s.width * 0.89).min(1260.), (s.height * 0.86).min(880.))
+        })
+        .unwrap_or((1120., 780.));
+    let window = WindowBuilder::new()
+        .with_title("Mote")
+        .with_decorations(false)
+        .with_undecorated_shadow(true)
+        .with_window_icon(Some(icon))
+        .with_inner_size(LogicalSize::new(w, h))
+        .with_min_inner_size(LogicalSize::new(680., 510.))
+        .build(&events)?;
+    if let Some(m) = window.current_monitor() {
+        let s = m.size();
+        let a = window.outer_size();
+        let p = m.position();
+        window.set_outer_position(tao::dpi::PhysicalPosition::new(
+            p.x + s.width.saturating_sub(a.width) as i32 / 2,
+            p.y + s.height.saturating_sub(a.height) as i32 / 2,
+        ));
+    }
+    let mut context = WebContext::new(Some(data.join("WebView")));
+    let html = include_str!("../ui/index.html")
+        .replace("/*STYLE*/", include_str!("../ui/style.css"))
+        .replace("/*PANELS*/", include_str!("../ui/panels.css"))
+        .replace("/*FEATURES*/", include_str!("../ui/features.css"))
+        .replace("/*MARKDOWN*/", include_str!("../ui/markdown.js"))
+        .replace("/*VOICE*/", include_str!("../ui/voice.js"))
+        .replace("/*PAGES*/", include_str!("../ui/pages.js"))
+        .replace("/*SCRIPT*/", include_str!("../ui/app.js"));
+    // WebView2 may report the initial NavigateToString as a data URI.
+    // Allow the single embedded document and refuse subsequent navigation.
+    let first_document = std::cell::Cell::new(true);
+    let web=WebViewBuilder::new_with_web_context(&mut context)
+        .with_incognito(true).with_devtools(false).with_hotkeys_zoom(false)
+        .with_browser_accelerator_keys(false).with_default_context_menus(false)
+        // The UI never needs the network (IPC and inline HTML only). A dead proxy stops
+        // WebView2's own background requests (experiments, reputation checks, telemetry).
+        .with_additional_browser_args("--disable-features=Translate,msSmartScreenProtection,OptimizationHints --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-first-run --no-pings --proxy-server=http://127.0.0.1:9")
+        .with_navigation_handler(move |_|first_document.replace(false))
+        .with_new_window_req_handler(|_,_|wry::NewWindowResponse::Deny)
+        .with_drag_drop_handler(move|e|{
+            if let DragDropEvent::Drop{paths,..}=e{let _=drag.send_event(Action::Import(paths));}
+            true
+        })
+        .with_ipc_handler(move|r|{
+            if let Ok(v)=serde_json::from_str(r.body()){let _=ipc.send_event(Action::Input(v));}
+        }).with_html(html).build(&window)?;
+    let mut active = None;
+    events.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        let _keep_context = &context;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                engine.unload();
+                *flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                output(&proxy, json!({"type":"window","max":window.is_maximized()}));
+            }
+            Event::UserEvent(Action::Output(v)) => {
+                if v["type"] == "voiceEnd" {
+                    voice.finish();
+                }
+                if v["type"] == "downloadEnd" {
+                    download.finish();
+                    models = scan(&dir, &extra);
+                    output(&proxy, json!({"type":"models","models":models}));
+                }
+                if let Some(id) = v["id"].as_u64() {
+                    if active != Some(id) {
+                        return;
+                    }
+                    if v["type"] == "done" || v["type"] == "error" {
+                        active = None;
+                    }
+                    if v["type"] == "error" {
+                        engine.unload();
+                    }
+                }
+                let _ = web.evaluate_script(&format!("window.receive({v})"));
+            }
+            Event::UserEvent(Action::Import(paths)) => {
+                let mut selected = None;
+                for p in paths {
+                    if p.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+                    {
+                        let Some(model) = describe(&p) else {
+                            notice(&proxy, "This is not a readable GGUF model.");
+                            continue;
+                        };
+                        if model["adapter"] == true {
+                            notice(&proxy, crate::gguf::ADAPTER_NOTICE);
+                            continue;
+                        }
+                        if !extra.contains(&p) && !p.starts_with(dir.join("models")) {
+                            extra.push(p.clone());
+                        }
+                        selected = Some(p);
+                    } else {
+                        match read_text(&p) {
+                            Ok(v) => output(&proxy, v),
+                            Err(e) => notice(&proxy, e),
+                        }
+                    }
+                }
+                if let Some(p) = selected {
+                    if let Err(e) = save(&index, &json!(extra)) {
+                        notice(&proxy, e)
+                    }
+                    models = scan(&dir, &extra);
+                    output(
+                        &proxy,
+                        json!({"type":"models","models":models,"selected":p}),
+                    );
+                }
+            }
+            Event::UserEvent(Action::Input(v)) => match v["cmd"].as_str().unwrap_or_default() {
+                "init" => {
+                    let state: Value = fs::read(&history)
+                        .ok()
+                        .and_then(|s| serde_json::from_slice(&s).ok())
+                        .unwrap_or_default();
+                    let cores = thread::available_parallelism().map_or(2, usize::from);
+                    output(
+                        &proxy,
+                        json!({"type":"init","models":models,"state":state,"cores":cores,
+                            "whisper":voice::models(&dir),"version":env!("CARGO_PKG_VERSION")}),
+                    );
+                    output(&proxy, memory());
+                    let (p, d) = (proxy.clone(), dir.clone());
+                    thread::spawn(move || {
+                        output(&p, json!({"type":"devices","devices":engine::devices(&d)}))
+                    });
+                }
+                "network" => {
+                    online = v["allow"] == true;
+                    if !online {
+                        download.pause();
+                    }
+                }
+                "voice" => {
+                    let p = proxy.clone();
+                    let whisper = voice::models(&dir);
+                    let model = v["model"]
+                        .as_str()
+                        .and_then(|m| whisper.iter().find(|w| w["path"] == m))
+                        .or(whisper.first())
+                        .and_then(|w| w["path"].as_str())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| dir.join("models/whisper/ggml-base-q5_1.bin"));
+                    let language: String = v["language"]
+                        .as_str()
+                        .filter(|l| l.len() <= 5 && l.bytes().all(|b| b.is_ascii_lowercase()))
+                        .unwrap_or("en")
+                        .into();
+                    let options = voice::Options {
+                        model,
+                        language,
+                        threads: thread::available_parallelism().map_or(4, usize::from).min(8),
+                        silence_ms: v["silence"].as_u64().unwrap_or(1300).clamp(500, 5000),
+                    };
+                    if let Err(e) = voice.start(dir.clone(), data.clone(), options, move |v| output(&p, v)) {
+                        output(&proxy, json!({"type":"voiceEnd","error":e}));
+                    }
+                }
+                "voiceStop" => voice.stop(),
+                "voiceCancel" => voice.cancel(),
+                "export" => {
+                    let name = v["name"]
+                        .as_str()
+                        .unwrap_or("chat")
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' })
+                        .take(60)
+                        .collect::<String>();
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_parent(&window)
+                        .set_file_name(format!("{}.md", name.trim()))
+                        .add_filter("Markdown", &["md"])
+                        .save_file()
+                    {
+                        match fs::write(&path, v["text"].as_str().unwrap_or_default()) {
+                            Ok(()) => notice(&proxy, "Chat exported"),
+                            Err(e) => notice(&proxy, format!("Could not export. {e}")),
+                        }
+                    }
+                }
+                "memory" => output(&proxy, memory()),
+                "catalog" | "files" if !online => {
+                    output(&proxy, json!({"type":"hub","seq":v["seq"],"error":OFFLINE}));
+                }
+                "download" if !online => {
+                    output(&proxy, json!({"type":"downloadEnd","error":OFFLINE}));
+                }
+                "catalog" | "files" => {
+                    let p = proxy.clone();
+                    let query = v["query"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(180)
+                        .collect::<String>();
+                    thread::spawn(move || {
+                        let response = if v["cmd"] == "catalog" {
+                            hub::search(&query).map(|s| json!(s))
+                        } else {
+                            hub::files(&query).map(|s| json!(s))
+                        };
+                        let result = match response {
+                            Ok(rows) => json!({"type":"hub","seq":v["seq"],"rows":rows}),
+                            Err(e) => json!({"type":"hub","seq":v["seq"],"error":e}),
+                        };
+                        output(&p, result);
+                    });
+                }
+                "download" => {
+                    let p = proxy.clone();
+                    let lanes = v["lanes"].as_u64().unwrap_or(4) as usize;
+                    let result = serde_json::from_value(v["model"].clone())
+                        .map_err(|e| e.to_string())
+                        .and_then(|file| {
+                            download.start(dir.join("models"), file, lanes, move |v| output(&p, v))
+                        });
+                    if let Err(e) = result {
+                        notice(&proxy, e);
+                    }
+                }
+                "pause" => download.pause(),
+                "save" => {
+                    if let Err(e) = save(&history, &v["state"]) {
+                        notice(&proxy, format!("Could not save chats. {e}"))
+                    }
+                }
+                "open" | "attach" => {
+                    let models = v["cmd"] == "open";
+                    let dialog = rfd::FileDialog::new().set_parent(&window);
+                    if models {
+                        if let Some(files) =
+                            dialog.add_filter("GGUF models", &["gguf"]).pick_files()
+                        {
+                            let _ = proxy.send_event(Action::Import(files));
+                        }
+                    } else if let Some(file) = dialog
+                        .add_filter(
+                            "Text and code",
+                            &[
+                                "txt", "md", "csv", "json", "log", "rs", "py", "js", "ts", "tsx",
+                                "jsx", "html", "css", "c", "h", "cpp", "hpp", "cs", "java", "kt",
+                                "go", "rb", "php", "swift", "sql", "sh", "ps1", "bat", "toml",
+                                "yaml", "yml", "xml", "ini", "tex",
+                            ],
+                        )
+                        .add_filter("All files", &["*"])
+                        .pick_file()
+                    {
+                        let _ = proxy.send_event(Action::Import(vec![file]));
+                    }
+                }
+                "refresh" => {
+                    models = scan(&dir, &extra);
+                    output(&proxy, json!({"type":"models","models":models}));
+                }
+                "chat" => {
+                    let id = v["id"].as_u64().unwrap_or(0);
+                    if active.is_some() {
+                        return;
+                    }
+                    active = Some(id);
+                    let p = proxy.clone();
+                    let result = serde_json::from_value::<Request>(v["request"].clone())
+                        .map_err(|e| e.to_string())
+                        .and_then(|request| {
+                            if !models
+                                .iter()
+                                .any(|m| m["path"] == json!(request.config.model))
+                            {
+                                return Err("Select a local model.".into());
+                            }
+                            engine.start(&dir, request, move |mut v| {
+                                v["id"] = json!(id);
+                                output(&p, v)
+                            })
+                        });
+                    if let Err(e) = result {
+                        output(&proxy, json!({"type":"error","id":id,"error":e}));
+                    }
+                }
+                "unload" => {
+                    active = None;
+                    engine.unload();
+                    engine = Engine::default();
+                }
+                "minimize" => window.set_minimized(true),
+                "maximize" => window.set_maximized(!window.is_maximized()),
+                "drag" => {
+                    let _ = window.drag_window();
+                }
+                "close" => {
+                    voice.cancel();
+                    engine.unload();
+                    *flow = ControlFlow::Exit;
+                }
+                _ => (),
+            },
+            _ => (),
+        }
+    })
+}
