@@ -27,7 +27,8 @@ clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 6v6l4 2',
 mic:'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 11a7 7 0 0 0 14 0M12 18v3',
 export:'M12 15V3m-4 4 4-4 4 4M5 13v6h14v-6',lock:'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
 globe:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
-zap:'M13 2 4 14h7l-1 8 9-12h-7z',cap:'M2 9l10-5 10 5-10 5zM6 11v5q6 4 12 0v-5M22 9v6'
+zap:'M13 2 4 14h7l-1 8 9-12h-7z',wrap:'M3 6h18M3 12h15a3 3 0 0 1 0 6h-4m2-2-2 2 2 2M3 18h7',
+info:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 11v6M12 7.5v.1',alert:'M12 3 2 20h20zM12 10v4M12 17v.1',spark:'M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z',cap:'M2 9l10-5 10 5-10 5zM6 11v5q6 4 12 0v-5M22 9v6'
 };
 const icon=n=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(n==='dots'?3.6:1.65)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[n]+'"/></svg>';
 const logo='<svg aria-hidden="true"><use href="#mark"/></svg>';
@@ -44,7 +45,7 @@ const prompts=[
 function paintModes(){$('#modes').innerHTML=Object.entries(modes).map(([k,m],i)=>'<button class="'+(k===settings.mode?'chosen':'')+'" data-action="setMode" data-n="'+i+'">'+icon(m.icon)+m.name+'</button>').join('')}
 $('#cards').innerHTML=prompts.slice(0,4).map(([i,t,d],n)=>'<button data-action="prompt" data-n="'+n+'"><b>'+icon(i)+esc(t)+icon('arrow')+'</b><span>'+esc(d)+'</span></button>').join('');
 const input=$('#prompt'), dialog=$('dialog'), thread=$('#thread'), screenEl=$('#screen');
-const defaults={context:16384,limit:2048,theme:'light',controls:'windows',glow:true,kv:'q8_0',gpu:true,spec:true,think:false,top_p:0.95,min_p:0.05,repeat_penalty:1.05,idle:10,lanes:6,font:15,temperature:0.6,
+const defaults={context:16384,limit:2048,theme:'light',controls:'windows',glow:true,kv:'q8_0',gpu:true,spec:true,think:false,preload:true,top_p:0.95,min_p:0.05,repeat_penalty:1.05,idle:10,lanes:6,font:15,temperature:0.6,
  system:'You are a helpful assistant. Give clear, concise answers.',threads:2,selected:'',mode:'general',online:false,
  voiceLang:'en',voiceModel:'',voiceSend:false,voiceCommands:true,silence:1300};
 const modes={
@@ -70,10 +71,10 @@ function toast(message){
  clearTimeout(toastTimer);$('#toast').textContent=message;$('#toast').hidden=false;
  toastTimer=setTimeout(()=>$('#toast').hidden=true,4200);
 }
-function release(){clearTimeout(releaseTimer);send('unload');loaded=false}
+function release(){clearTimeout(releaseTimer);send('unload');loaded=false;preloading=false}
 function choose(path){
  if(path!==settings.selected)release();
- settings.selected=path;save();chromeUI();
+ settings.selected=path;save();chromeUI();preload();
 }
 function renderHistory(){
  $('#history').innerHTML=chats.map((c,n)=>'<div class="hist '+(c===current?'selected':'')+'"><button data-action="load" data-n="'+n+'">'+icon('chat')+'<span>'+esc(c.title)+'</span></button><button class="icon" title="Rename or delete" data-action="edit" data-n="'+n+'">'+icon('dots')+'</button></div>').join('')||'<div class="empty">No chats yet</div>';
@@ -84,7 +85,7 @@ function chromeUI(){
  const mode=modes[chatMode()]||modes.general;
  $('#style').innerHTML=icon(mode.icon)+mode.name;
  $('#style').title='Assistant mode · '+mode.hint;
- $('#status').innerHTML=settings.online?'<i class="dot net"></i>Downloads on':'<i class="dot"></i>Offline';
+ $('#status').innerHTML=settings.online?'<i class="dot net"></i>Downloads on':'<i class="dot'+(loaded?' warm':'')+'"></i>'+(loaded?'Ready · offline':'Offline');
  $('#status').title=settings.online?'Model downloads may use the internet. Chats stay on this PC.':'Mote is not using the internet.';
  $('#export').hidden=!current||temporary;
  usageUI();
@@ -102,7 +103,8 @@ function chromeUI(){
 }
 const chatMode=()=>current?.mode||settings.mode;
 function assistantBody(m,live){
- return thinking(m,live)+'<div class="text md">'+markdown(m.content)+(live&&m.content?'<i class="caret"></i>':'')+'</div>';
+ if(live)return '<div class="think-slot">'+thinking(m,true)+'</div><div class="text md"><div class="md-stable"></div><div class="md-tail"></div></div>';
+ return thinking(m,false)+'<div class="text md">'+markdown(m.content)+'</div>';
 }
 function renderThread(){
  const msgs=current?.messages||[];
@@ -118,20 +120,46 @@ function renderThread(){
    (m.speed?m.speed.toFixed(1)+' tok/s '+(m.used?' · '+m.used.toLocaleString()+' tokens ':''):'')+esc(m.error||m.note||'')+'</div>')+'</div>';
  }).join('');
 }
-let paintQueued=false;
-function paintWorking(){
- if(paintQueued)return;paintQueued=true;
- requestAnimationFrame(()=>{
-  paintQueued=false;if(!working)return;
-  const body=thread.lastElementChild?.querySelector('.body');
-  if(body){
-   const open=body.querySelector('details.think')?.open;
-   body.innerHTML=assistantBody(working,true);
-   const d=body.querySelector('details.think');if(d&&open!==undefined)d.open=open;
+// Streaming: tokens arrive in bursts (especially with speculative decoding), so reveal
+// them at an eased, frame-locked pace and re-render only the unfinished last block.
+const live={frame:0,shown:0,stable:'',thought:-1};
+const caret=document.createElement('i');caret.className='caret';
+function paintWorking(){if(!live.frame)live.frame=requestAnimationFrame(liveTick)}
+function liveTick(){
+ live.frame=0;if(!working)return;
+ const full=working.content,backlog=full.length-live.shown;
+ if(backlog>0){
+  let next=live.shown+Math.max(2,Math.ceil(backlog/5));
+  if(next<full.length&&/[\uD800-\uDBFF]/.test(full[next-1]))next++;
+  live.shown=Math.min(full.length,next);
+ }
+ const body=thread.lastElementChild?.querySelector('.body');
+ if(body){
+  if(working.thought.length!==live.thought){
+   const slot=body.querySelector('.think-slot'),open=slot.querySelector('details')?.open;
+   slot.innerHTML=thinking(working,true);live.thought=working.thought.length;
+   const d=slot.querySelector('details');if(d&&open!==undefined)d.open=open;
   }
-  $('.pending')&&($('.pending').hidden=!!(working.content||working.thought));
-  if(autoScroll)bottom();
- });
+  // Fold the thoughts away once the answer starts.
+  if(working.content&&!live.folded){const d=body.querySelector('.think-slot details');if(d){d.open=false;d.querySelector('summary').innerHTML=icon('bulb')+'Thought for '+(working.thinkTime||1)+'s'}live.folded=true}
+  const text=full.slice(0,live.shown),split=stableSplit(text),stable=text.slice(0,split);
+  if(stable!==live.stable){body.querySelector('.md-stable').innerHTML=markdown(stable);live.stable=stable}
+  const tail=body.querySelector('.md-tail');
+  tail.innerHTML=parse(text.slice(split).split('\n'));
+  let el=tail;
+  while(el.lastElementChild&&!el.lastElementChild.matches('.code,.math,.table,.katex,hr,.task,br'))el=el.lastElementChild;
+  if(text)el.append(caret);
+ }
+ const pending=$('.pending');if(pending)pending.hidden=!!(working.content||working.thought);
+ if(autoScroll)bottom();
+ if(live.shown<full.length)paintWorking();
+}
+let preloading=false;
+function preload(){
+ if(loaded||busy||preloading||!settings.preload||!pick())return;
+ preloading=true;
+ const {threads,kv,gpu,spec,think}=settings;
+ send('preload',{config:{threads,context:effectiveContext(),kv,gpu,spec,think,model:settings.selected}});
 }
 function exportText(chat){
  return '# '+chat.title+'\n\n'+chat.messages.filter(m=>m.content||m.file).map(m=>
@@ -153,12 +181,13 @@ function generate(){
  if(!temporary)chats=[current,...chats.filter(c=>c!==current)];
  const messages=current.messages.filter(m=>m.content||m.file).map(m=>({role:m.role,content:m.content+(m.file?'\n\nAttached file: '+m.file.name+'\n\x60\x60\x60\n'+m.file.content+'\n\x60\x60\x60':'')}));
  const mode=modes[chatMode()]||modes.general;
- const system=mode.system||settings.system;
+ const system=(mode.system||settings.system).trim()+'\n\nFormat replies in Markdown: headings, lists, tables and fenced code blocks with a language tag where they help. Write math in LaTeX, inline as $...$ and display as $$...$$.';
  if(system.trim())messages.unshift({role:'system',content:system});
  clearTimeout(releaseTimer);busy=true;autoScroll=true;
  working={role:'assistant',name:currentName(),content:'',thought:'',started:Date.now()};
  if(!temporary)save();
  current.messages.push(working);
+ Object.assign(live,{shown:0,stable:'',thought:-1,folded:false});
  chromeUI();renderThread();bottom();
  const {threads,kv,gpu,spec,think,limit,top_p,min_p,repeat_penalty}=settings;const context=effectiveContext();
  const temperature=mode.temperature??settings.temperature;
@@ -209,7 +238,7 @@ window.receive=e=>{
    settings.selected=fallbackPath();
    if(adapter)toast('The previous file is a LoRA adapter. '+(pick()?currentName()+' selected.':'Open a complete model to chat.'));
   }
-  chromeUI();paintModes();input.focus();break;
+  chromeUI();paintModes();input.focus();preload();break;
  case 'notice':toast(e.text);break;
  case 'memory':memory(e);break;
  case 'attach':attachment=e;dismiss();chromeUI();input.focus();break;
@@ -218,6 +247,8 @@ window.receive=e=>{
   if(!busy)choose(e.selected||pick()?.path||fallbackPath());
   if(e.selected&&!busy){dismiss();backChat();toast(currentName()+' selected')}else if(page==='models')paintLibrary();
   break;
+ case 'preloaded':if(preloading){preloading=false;loaded=true;scheduleRelease();chromeUI()}break;
+ case 'preloadError':preloading=false;break;
  case 'ready':loaded=true;working.started=Date.now();if($('.pending'))$('.pending').innerHTML='<i class="orb"></i>Thinking…';break;
  case 'thought':working.thought+=e.text;paintWorking();break;
  case 'token':
@@ -305,4 +336,4 @@ document.addEventListener('keydown',e=>{
  }
  if(e.target===input&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!busy)submit()}
 });
-input.addEventListener('input',resize);
+input.addEventListener('input',()=>{resize();preload()});

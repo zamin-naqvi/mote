@@ -146,6 +146,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("/*STYLE*/", include_str!("../ui/style.css"))
         .replace("/*PANELS*/", include_str!("../ui/panels.css"))
         .replace("/*FEATURES*/", include_str!("../ui/features.css"))
+        .replace("/*KATEXCSS*/", include_str!("../ui/vendor/katex.css"))
+        .replace("/*KATEX*/", include_str!("../ui/vendor/katex.min.js"))
         .replace("/*MARKDOWN*/", include_str!("../ui/markdown.js"))
         .replace("/*VOICE*/", include_str!("../ui/voice.js"))
         .replace("/*PAGES*/", include_str!("../ui/pages.js"))
@@ -262,6 +264,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         output(&p, json!({"type":"devices","devices":engine::devices(&d)}))
                     });
                 }
+                "preload" if active.is_none() => {
+                    let p = proxy.clone();
+                    let result = serde_json::from_value::<engine::Config>(v["config"].clone())
+                        .map_err(|e| e.to_string())
+                        .and_then(|config| {
+                            if !models.iter().any(|m| m["path"] == json!(config.model)) {
+                                return Err("Select a local model.".into());
+                            }
+                            engine.preload(&dir, config, move |v| output(&p, v))
+                        });
+                    if let Err(e) = result {
+                        output(&proxy, json!({"type":"preloadError","error":e}));
+                    }
+                }
                 "network" => {
                     online = v["allow"] == true;
                     if !online {
@@ -303,14 +319,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' })
                         .take(60)
                         .collect::<String>();
+                    let ext = v["ext"]
+                        .as_str()
+                        .filter(|e| e.len() <= 12 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+                        .unwrap_or("md");
+                    let file = if ext == "Dockerfile" { ext.to_owned() } else { format!("{}.{ext}", name.trim()) };
                     if let Some(path) = rfd::FileDialog::new()
                         .set_parent(&window)
-                        .set_file_name(format!("{}.md", name.trim()))
-                        .add_filter("Markdown", &["md"])
+                        .set_file_name(file)
+                        .add_filter(if ext == "md" { "Markdown" } else { "File" }, &[ext])
+                        .add_filter("All files", &["*"])
                         .save_file()
                     {
                         match fs::write(&path, v["text"].as_str().unwrap_or_default()) {
-                            Ok(()) => notice(&proxy, "Chat exported"),
+                            Ok(()) => notice(&proxy, if ext == "md" { "Chat exported" } else { "File saved" }),
                             Err(e) => notice(&proxy, format!("Could not export. {e}")),
                         }
                     }

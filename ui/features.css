@@ -1,31 +1,77 @@
-/* Markdown replies */
+/* ---------- Markdown ---------- */
 .message .md{white-space:normal}
-.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
-.md p{margin:0 0 .75em}
-.md h3,.md h4,.md h5,.md h6,.md h7,.md h8{margin:1.1em 0 .45em;font-weight:650;letter-spacing:-.2px;color:var(--ink)}
-.md h3{font-size:1.22em}.md h4{font-size:1.1em}.md h5,.md h6,.md h7,.md h8{font-size:1em}
-.md ul,.md ol{margin:.2em 0 .8em;padding-left:1.45em}
-.md li{margin:.22em 0}
+.md>:first-child,.md-stable>:first-child,.md li>:first-child,.md blockquote>:first-child,.callout>:nth-child(2){margin-top:0}
+.md>:last-child,.md-tail>:last-child,.md li>:last-child,.md blockquote>:last-child,.callout>:last-child{margin-bottom:0}
+.md-stable:not(:empty)+.md-tail:not(:empty){margin-top:.75em}
+.md p{margin:0 0 .8em}
+.md h3,.md h4,.md h5,.md h6{margin:1.25em 0 .5em;font-weight:650;letter-spacing:-.25px;line-height:1.35;color:var(--ink)}
+.md h3{font-size:1.3em}.md h4{font-size:1.14em}.md h5{font-size:1.02em}.md h6{font-size:.95em;color:var(--muted)}
+.md h3+*,.md h4+*{margin-top:0}
+.md ul,.md ol{margin:.25em 0 .85em;padding-left:1.5em}
+.md li{margin:.28em 0;padding-left:.15em}
+.md li>ul,.md li>ol{margin:.25em 0}
+.md ul ul{list-style-type:circle}.md ul ul ul{list-style-type:square}
+.md ol ol{list-style-type:lower-alpha}
 .md li::marker{color:var(--muted)}
-.md blockquote{margin:.4em 0 .8em;padding:.1em 0 .1em 1em;border-left:3px solid var(--line);color:var(--muted)}
-.md hr{border:0;border-top:1px solid var(--line);margin:1.2em 0}
-.md u{text-decoration-color:var(--muted);text-underline-offset:3px}
-.md .table{overflow:auto;margin:.4em 0 .9em;border:1px solid var(--line);border-radius:10px}
+.md li.checkable{list-style:none;margin-left:-1.4em;display:flex;gap:.55em;align-items:flex-start}
+.md li.checkable>.task{flex-shrink:0;margin-top:.22em}
+.task{width:1.05em;height:1.05em;border:1.5px solid var(--muted);border-radius:5px;display:inline-flex;align-items:center;justify-content:center}
+.task.done{background:linear-gradient(135deg,#4f9dff,#9d63ff);border-color:transparent;color:white}
+.task svg{width:.75em;height:.75em;stroke-width:3}
+.md blockquote{margin:.5em 0 .9em;padding:.15em 0 .15em 1em;border-left:3px solid var(--line);color:var(--muted)}
+.callout{margin:.6em 0 1em;padding:.75em 1em;border-radius:12px;border:1px solid;--c:#3b82f6;border-color:color-mix(in srgb,var(--c) 35%,transparent);background:color-mix(in srgb,var(--c) 8%,transparent)}
+.callout-title{display:flex;align-items:center;gap:.5em;font-weight:650;color:var(--c);margin-bottom:.35em}
+.callout-title svg{width:1.05em;height:1.05em}
+.callout.tip{--c:#16a34a}.callout.important{--c:#9333ea}.callout.warning{--c:#d97706}.callout.caution{--c:#dc2626}
+.md hr{border:0;height:1px;background:linear-gradient(90deg,transparent,var(--line) 15%,var(--line) 85%,transparent);margin:1.4em 0}
+.md a{color:#3b6fd8;text-decoration:underline;text-decoration-color:#3b6fd855;text-underline-offset:3px;cursor:pointer}
+.dark .md a{color:#7fb2ff}
+.md a:hover{text-decoration-color:currentColor}
+.md mark{background:linear-gradient(transparent 35%,#ffd86b88 35%);color:inherit;padding:0 .1em}
+.dark .md mark{background:linear-gradient(transparent 35%,#b98a1c99 35%)}
+.md kbd{font:.82em "Segoe UI",sans-serif;padding:.1em .45em;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;background:var(--paper);color:var(--ink)}
+.md sup.fn{font-size:.7em;color:#3b6fd8;padding:0 .1em}
+.md .img{display:inline-flex;gap:.35em;align-items:center;padding:.1em .5em;border-radius:6px;background:var(--sunken);font-size:.9em}
+.md .img svg{width:1em;height:1em}
+.md code{font:.88em "Cascadia Code","Cascadia Mono",Consolas,monospace;background:var(--sunken);padding:.12em .38em;border-radius:5px;border:1px solid var(--line)}
+.md .table{overflow:auto;margin:.5em 0 1em;border:1px solid var(--line);border-radius:12px}
 .md table{border-collapse:collapse;width:100%;font-size:.92em}
-.md th,.md td{padding:7px 11px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
-.md th{background:var(--sunken);font-weight:600}
+.md th,.md td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.md th{background:var(--sunken);font-weight:650;white-space:nowrap}
+.md tbody tr:nth-child(even){background:color-mix(in srgb,var(--sunken) 45%,transparent)}
 .md tr:last-child td{border-bottom:0}
-.code{margin:.5em 0 .95em;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--sunken)}
-.code-head{display:flex;align-items:center;justify-content:space-between;padding:5px 6px 5px 13px;font:11.5px "Segoe UI",sans-serif;color:var(--muted);border-bottom:1px solid var(--line);background:var(--entry)}
-.code-head button{font-size:11.5px;gap:5px;padding:4px 8px;color:var(--muted)}
-.code-head button:hover{color:var(--ink)}
-.code-head svg{width:13px;height:13px}
-.message .code pre{margin:0;border-radius:0;background:none;white-space:pre;overflow:auto;padding:13px 15px;font:12.8px/1.6 "Cascadia Code","Cascadia Mono",Consolas,monospace;tab-size:4}
+.md .math{margin:.6em 0 1em;overflow-x:auto;overflow-y:hidden;padding:.2em 0}
+.md .pending-math{font:.9em Consolas,monospace;color:var(--muted);white-space:pre-wrap}
+.md .katex{font-size:1.08em}
+.md .katex-display{margin:0}
+
+/* Code blocks */
+.code{margin:.6em 0 1em;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--sunken)}
+.code-head{display:flex;align-items:center;justify-content:space-between;padding:4px 5px 4px 13px;font:11.5px "Segoe UI",sans-serif;color:var(--muted);border-bottom:1px solid var(--line);background:var(--entry)}
+.code-head>span:first-child{text-transform:lowercase;letter-spacing:.2px}
+.code-tools{display:flex;gap:2px}
+.code-tools button{font-size:11.5px;gap:5px;padding:4px 7px;color:var(--muted);border-radius:6px}
+.code-tools button:hover{color:var(--ink)}
+.code-tools b{font-weight:500}
+.code-tools svg{width:13px;height:13px}
+.copy-code.done{color:#16a34a}
+.code.wrap .code-wrap{color:var(--ink);background:var(--hover)}
+.message .code pre{margin:0;border-radius:0;background:none;white-space:pre;overflow:auto;padding:12px 0;font:12.8px/1.62 "Cascadia Code","Cascadia Mono",Consolas,monospace;tab-size:4;counter-reset:ln}
+.code .ln{display:block;padding:0 16px}
+.code.numbered .ln{padding-left:0}
+.code.numbered .ln::before{counter-increment:ln;content:counter(ln);display:inline-block;width:2.6em;padding-right:1em;margin-right:.2em;text-align:right;color:var(--muted);opacity:.45;user-select:none;position:sticky;left:0;background:var(--sunken)}
+.code.wrap pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.code.wrap .ln{padding-left:3.8em;text-indent:-3.8em}
+.code:not(.numbered).wrap .ln{padding-left:16px;text-indent:0}
 .code pre i{font-style:normal}
-.tk{color:#a626a4}.ts{color:#2f8a3e}.tn{color:#b76b01}.tc{color:#8e8e96;font-style:italic!important}.tf{color:#3b6fd8}
-.dark .tk{color:#d39af7}.dark .ts{color:#8fd694}.dark .tn{color:#f3b773}.dark .tc{color:#7d7d86}.dark .tf{color:#7fb2ff}
-.caret{display:inline-block;width:7px;height:1.05em;margin-left:2px;vertical-align:-2px;border-radius:2px;background:linear-gradient(180deg,#5da8ff,#ae6bff);animation:blink 1s steps(2) infinite}
+.tk{color:#a626a4}.ts{color:#2f8a3e}.tn{color:#b76b01}.tc{color:#8e8e96;font-style:italic!important}.tf{color:#3b6fd8}.tt{color:#c18401}.tp{color:#e45649}.tm{color:#0184bc}
+.da{color:#1a7f37;background:#2ea04318;display:inline-block;width:100%}.dd{color:#cf222e;background:#f8514918;display:inline-block;width:100%}
+.dark .tk{color:#d39af7}.dark .ts{color:#8fd694}.dark .tn{color:#f3b773}.dark .tc{color:#7d7d86}.dark .tf{color:#7fb2ff}.dark .tt{color:#f0c674}.dark .tp{color:#ff8b7b}.dark .tm{color:#56c8e8}
+.dark .da{color:#7ee2a8;background:#2ea04326}.dark .dd{color:#ffa198;background:#f8514926}
+.caret{display:inline-block;width:.5em;height:1.05em;margin-left:2px;vertical-align:-.15em;border-radius:2px;background:linear-gradient(180deg,#5da8ff,#ae6bff);animation:blink 1s steps(2) infinite}
 @keyframes blink{50%{opacity:0}}
+/* Long threads: skip layout and paint for messages that are off screen. */
+.message:not(:last-child){content-visibility:auto;contain-intrinsic-size:auto 160px}
 
 /* Thinking */
 .think{margin:0 0 12px;border:1px solid var(--line);border-radius:12px;background:var(--entry);font-size:.9em}
@@ -37,8 +83,8 @@
 .shimmer{background:linear-gradient(90deg,var(--muted) 0%,var(--muted) 35%,var(--ink) 50%,var(--muted) 65%,var(--muted) 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shimmer 1.6s linear infinite}
 @keyframes shimmer{from{background-position:125% 0}to{background-position:-125% 0}}
 .pending{display:inline-flex;align-items:center;gap:9px}
-.orb{width:12px;height:12px;border-radius:50%;background:conic-gradient(from 0deg,#5da8ff,#ae6bff,#ff88ae,#5da8ff);animation:orb 1.4s ease-in-out infinite,spin 2.2s linear infinite;box-shadow:0 0 10px #ae6bff88}
-@keyframes orb{50%{scale:.72;box-shadow:0 0 18px #5da8ffaa}}
+.orb{width:12px;height:12px;border-radius:50%;background:conic-gradient(from 0deg,#5da8ff,#ae6bff,#ff88ae,#5da8ff);animation:orb 1.4s ease-in-out infinite,spin 2.2s linear infinite;will-change:transform}
+@keyframes orb{50%{scale:.72}}
 
 /* User message edit */
 .message.user{position:relative}
@@ -54,46 +100,46 @@
 #modes button.chosen{color:var(--ink);border-color:transparent;background:linear-gradient(var(--paper),var(--paper)) padding-box,linear-gradient(110deg,#5da8ff,#ae6bff,#ff88ae) border-box;box-shadow:0 2px 10px #ae6bff22}
 #cards{margin-top:16px}
 .dot.net{background:#d2932b}
+.dot.warm{background:#31946f;box-shadow:0 0 0 3px #31946f33}
 .offline-card .primary{padding:8px 14px;gap:7px;flex-shrink:0}
 .offline-card .primary svg{width:15px;height:15px}
 
-/* Voice: mic button */
-#mic{--level:0;position:relative;height:29px;min-width:29px;justify-content:center;margin-right:6px;border-radius:15px;color:var(--muted);transition:background .2s,color .2s,min-width .35s cubic-bezier(.2,.8,.2,1)}
+/* ---------- Voice ---------- */
+#mic{--level:0;position:relative;height:29px;min-width:29px;justify-content:center;margin-right:6px;border-radius:15px;color:var(--muted);transition:background-color .2s,color .2s,min-width .3s cubic-bezier(.2,.8,.2,1)}
 #mic .mic-glyph svg{width:17px;height:17px}
 #mic .wave{display:none;align-items:center;gap:2.5px;height:16px}
-#mic .wave i{width:3px;border-radius:3px;background:white;height:calc(4px + 12px * var(--level));animation:bar .9s ease-in-out infinite}
-#mic .wave i:nth-child(2){animation-delay:-.15s}#mic .wave i:nth-child(3){animation-delay:-.3s}#mic .wave i:nth-child(4){animation-delay:-.45s}#mic .wave i:nth-child(5){animation-delay:-.6s}
-@keyframes bar{50%{transform:scaleY(.45)}}
-#mic.on{min-width:58px;color:white;background:linear-gradient(115deg,#4f9dff,#9d63ff 55%,#ff7aa8);background-size:200% 100%;animation:flow 3s linear infinite;box-shadow:0 0 calc(6px + 16px * var(--level)) #ae6bffaa}
+#mic .wave i{width:3px;height:16px;border-radius:3px;background:white;transform:scaleY(calc(.25 + .75 * var(--level)));transition:transform .08s linear;will-change:transform}
+#mic .wave i:nth-child(2),#mic .wave i:nth-child(4){transform:scaleY(calc(.2 + .55 * var(--level)))}
+#mic .wave i:nth-child(1),#mic .wave i:nth-child(5){transform:scaleY(calc(.15 + .35 * var(--level)))}
+#mic.on{min-width:58px;color:white;background:linear-gradient(115deg,#4f9dff,#9d63ff 55%,#ff7aa8)}
 #mic.on .mic-glyph{display:none}
 #mic.on .wave{display:flex}
-#mic.on::before,#mic.on::after{content:"";position:absolute;inset:-3px;border-radius:inherit;border:2px solid #ae6bff;opacity:0;animation:ripple 1.8s ease-out infinite;pointer-events:none}
-#mic.on::after{animation-delay:.9s;border-color:#5da8ff}
-@keyframes ripple{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.45,1.9);opacity:0}}
-@keyframes flow{to{background-position:-200% 0}}
-.transcribing #mic .wave i{height:5px;animation:dots 1s ease-in-out infinite}
+.transcribing #mic .wave i{transform:scaleY(.3);animation:dots 1s ease-in-out infinite}
 .transcribing #mic .wave i:nth-child(2){animation-delay:.12s}.transcribing #mic .wave i:nth-child(3){animation-delay:.24s}.transcribing #mic .wave i:nth-child(4){animation-delay:.36s}.transcribing #mic .wave i:nth-child(5){animation-delay:.48s}
-@keyframes dots{50%{transform:translateY(-4px);opacity:.5}}
+@keyframes dots{50%{translate:0 -4px;opacity:.5}}
 
-/* Voice: composer glow */
-@property --spin{syntax:"<angle>";initial-value:0deg;inherits:false}
-#composer{--level:0;transition:box-shadow .4s,border-color .4s}
-#composer .aura{position:absolute;inset:auto 0 0 0;height:100%;pointer-events:none;opacity:0;z-index:0;transition:opacity .5s;
- background:radial-gradient(ellipse 30% 70% at 10% 105%,#5da8ff66,transparent 100%),radial-gradient(ellipse 28% 65% at 38% 110%,#ae6bff60,transparent 100%),radial-gradient(ellipse 30% 70% at 66% 108%,#ff88ae58,transparent 100%),radial-gradient(ellipse 26% 60% at 92% 106%,#ffb86b50,transparent 100%);
- background-size:200% 100%;animation:drift 6s ease-in-out infinite alternate}
-#composer>:not(.aura){position:relative;z-index:1}
-#composer.listening,#composer.transcribing{border-color:transparent;background:linear-gradient(var(--paper),var(--paper)) padding-box,conic-gradient(from var(--spin),#5da8ff,#ae6bff,#ff88ae,#ffb86b,#5da8ff) border-box;animation:spin-border 3.2s linear infinite,halo 3.2s linear infinite}
-#composer.listening::after,#composer.transcribing::after{opacity:0!important}
-#composer.listening .aura{opacity:calc(.45 + .55 * var(--level))}
-#composer.transcribing .aura{opacity:.5;animation-duration:1.4s}
-#composer.transcribing{animation-duration:1.4s,1.4s}
-#composer.listening .bar.bottom,#composer.transcribing .bar.bottom{background:transparent}
-@keyframes spin-border{to{--spin:360deg}}
-@keyframes drift{from{background-position:0 0}to{background-position:100% 0}}
-@keyframes halo{
- 0%,100%{box-shadow:0 0 calc(14px + 34px * var(--level)) calc(-4px + 4px * var(--level)) #5da8ff70,0 3px 14px #18181809}
- 33%{box-shadow:0 0 calc(14px + 34px * var(--level)) calc(-4px + 4px * var(--level)) #ae6bff70,0 3px 14px #18181809}
- 66%{box-shadow:0 0 calc(14px + 34px * var(--level)) calc(-4px + 4px * var(--level)) #ff88ae70,0 3px 14px #18181809}}
-.listening textarea::placeholder{background:linear-gradient(90deg,#5da8ff,#ae6bff,#ff88ae,#5da8ff);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:flow 2.5s linear infinite}
-.transcribing textarea::placeholder{color:var(--muted)}
-@media(prefers-reduced-motion:reduce){#composer,#composer .aura,#mic,#mic .wave i,#mic::before,#mic::after,.orb,.caret,.shimmer{animation:none!important}}
+/* Composer glow while listening. Only opacity and transforms animate, so it stays on the GPU. */
+.composer-wrap{position:relative;--level:0}
+.composer-wrap>.ring,.composer-wrap>.halo{position:absolute;pointer-events:none;overflow:hidden;opacity:0;transition:opacity .45s ease}
+.composer-wrap>.ring{inset:-1px;border-radius:19px}
+.composer-wrap>.halo{inset:-5px;border-radius:24px;filter:blur(16px)}
+.composer-wrap>.ring::before,.composer-wrap>.halo::before{content:"";position:absolute;left:50%;top:50%;width:140%;aspect-ratio:1;translate:-50% -50%;
+ background:conic-gradient(#5da8ff,#ae6bff,#ff88ae,#ffb86b,#5da8ff);animation:turn 4s linear infinite;will-change:transform}
+@keyframes turn{to{rotate:360deg}}
+.composer-wrap.listening>.ring,.composer-wrap.transcribing>.ring{opacity:1}
+.composer-wrap.listening>.halo{opacity:calc(.3 + .7 * var(--level));transform:scale(calc(1 + .025 * var(--level)))}
+.composer-wrap.transcribing>.halo{opacity:.45}
+.composer-wrap.transcribing>.ring::before,.composer-wrap.transcribing>.halo::before{animation-duration:1.5s}
+.listening #composer,.transcribing #composer{border-color:transparent;background-clip:padding-box}
+#composer .aura{position:absolute;left:0;bottom:0;width:200%;height:100%;pointer-events:none;opacity:0;z-index:-1;transition:opacity .45s;will-change:transform,opacity;
+ background:radial-gradient(ellipse 15% 70% at 5% 105%,#5da8ff66,transparent 100%),radial-gradient(ellipse 14% 65% at 19% 110%,#ae6bff60,transparent 100%),radial-gradient(ellipse 15% 70% at 33% 108%,#ff88ae58,transparent 100%),radial-gradient(ellipse 13% 60% at 46% 106%,#ffb86b50,transparent 100%),
+  radial-gradient(ellipse 15% 70% at 55% 105%,#5da8ff66,transparent 100%),radial-gradient(ellipse 14% 65% at 69% 110%,#ae6bff60,transparent 100%),radial-gradient(ellipse 15% 70% at 83% 108%,#ff88ae58,transparent 100%),radial-gradient(ellipse 13% 60% at 96% 106%,#ffb86b50,transparent 100%);
+ animation:drift 7s linear infinite}
+@keyframes drift{to{translate:-50% 0}}
+.listening #composer .aura{opacity:calc(.45 + .55 * var(--level))}
+.transcribing #composer .aura{opacity:.5}
+.listening #composer::after,.transcribing #composer::after{opacity:0!important}
+.listening .bar.bottom,.transcribing .bar.bottom{background:transparent}
+.listening textarea::placeholder{background:linear-gradient(90deg,#5da8ff,#ae6bff,#ff88ae);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+@media(prefers-reduced-motion:reduce){.composer-wrap>.ring::before,.composer-wrap>.halo::before,#composer .aura,#mic .wave i,.orb,.caret,.shimmer{animation:none!important;transition:none!important}}

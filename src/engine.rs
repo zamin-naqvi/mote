@@ -242,6 +242,59 @@ impl Engine {
             s.endpoint.key == endpoint.key && matches!(s.child.try_wait(), Ok(None))
         })
     }
+    /// Start (or reuse) the server for `config` and report when it can answer,
+    /// so the first message does not wait for the model to load.
+    pub fn preload(
+        &self,
+        dir: &Path,
+        config: Config,
+        emit: impl Fn(Value) + Send + 'static,
+    ) -> Result<(), String> {
+        if !valid_config(&config) {
+            return Err("Invalid inference settings.".into());
+        }
+        let mut slot = self.0.lock().unwrap();
+        if !slot
+            .as_mut()
+            .is_some_and(|s| s.config == config && matches!(s.child.try_wait(), Ok(None)))
+        {
+            slot.take();
+            *slot = Some(spawn(dir, config)?);
+        }
+        let endpoint = slot.as_ref().unwrap().endpoint.clone();
+        drop(slot);
+        let engine = self.clone();
+        thread::spawn(move || match engine.wait_ready(&local_agent(), &endpoint) {
+            Ok(()) => emit(json!({"type":"preloaded"})),
+            Err(error) => emit(json!({"type":"preloadError","error":error})),
+        });
+        Ok(())
+    }
+    fn wait_ready(&self, agent: &ureq::Agent, endpoint: &Endpoint) -> Result<(), String> {
+        let auth = format!("Bearer {}", endpoint.key);
+        let start = Instant::now();
+        loop {
+            if !self.alive(endpoint) {
+                return Err(
+                    "Model stopped. Check that the GGUF is compatible and fits in available RAM."
+                        .into(),
+                );
+            }
+            // Large models streamed from disk can take a while on the first load.
+            if start.elapsed() > Duration::from_secs(600) {
+                return Err("The model took too long to load. Try a smaller model.".into());
+            }
+            if agent
+                .get(format!("{}/health", endpoint.url))
+                .header("Authorization", &auth)
+                .call()
+                .is_ok_and(|r| r.status() == 200)
+            {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(60));
+        }
+    }
     // Acquire the process before dispatch, so an immediate Stop cannot race with spawn.
     pub fn start(
         &self,
@@ -250,14 +303,12 @@ impl Engine {
         emit: impl Fn(Value) + Send + 'static,
     ) -> Result<(), String> {
         let config = &request.config;
-        if !(512..=262144).contains(&config.context)
-            || !(1..=128).contains(&config.threads)
+        if !valid_config(config)
             || !(1..=32768).contains(&request.limit)
             || !(0.01..=1.0).contains(&request.top_p)
             || !(0.0..=1.0).contains(&request.min_p)
             || !(1.0..=2.0).contains(&request.repeat_penalty)
             || !(0.0..=2.0).contains(&request.temperature)
-            || !["f16", "q8_0", "q4_0"].contains(&config.kv.as_str())
             || request.messages.is_empty()
         {
             return Err("Invalid inference settings.".into());
@@ -285,37 +336,9 @@ impl Engine {
         mut request: Request,
         emit: &impl Fn(Value),
     ) -> Result<(), String> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(1)))
-            .timeout_per_read(Some(Duration::from_secs(180)))
-            .build()
-            .into();
+        let agent = local_agent();
         let auth = format!("Bearer {}", endpoint.key);
-        let start = Instant::now();
-        loop {
-            if !self.alive(&endpoint) {
-                return Err(
-                    "Model stopped. Check that the GGUF is compatible and fits in available RAM."
-                        .into(),
-                );
-            }
-            // Large models streamed from disk can take a while on the first load.
-            if start.elapsed() > Duration::from_secs(600) {
-                return Err("The model took too long to load. Try a smaller model.".into());
-            }
-            if agent
-                .get(format!("{}/health", endpoint.url))
-                .header("Authorization", &auth)
-                .call()
-                .is_ok_and(|r| r.status() == 200)
-            {
-                break;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
+        self.wait_ready(&agent, &endpoint)?;
         emit(json!({"type":"ready"}));
         loop {
             let template = json!({"messages":request.messages,"add_generation_prompt":true});
@@ -382,6 +405,22 @@ impl Engine {
             return Err(msg.chars().take(400).collect());
         }
     }
+}
+fn valid_config(config: &Config) -> bool {
+    (512..=262144).contains(&config.context)
+        && (1..=128).contains(&config.threads)
+        && ["f16", "q8_0", "q4_0"].contains(&config.kv.as_str())
+}
+/// Loopback-only HTTP client for the private llama.cpp server.
+fn local_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(1)))
+        .timeout_per_read(Some(Duration::from_secs(180)))
+        .build()
+        .into()
 }
 fn trim_turn(messages: &mut Vec<Message>) -> bool {
     let first = usize::from(messages.first().is_some_and(|m| m.role == "system"));

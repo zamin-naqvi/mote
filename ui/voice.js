@@ -1,6 +1,6 @@
 // Tap the mic, speak, and Mote transcribes offline with whisper.cpp.
 let voiceState='idle',whisper=[],voiceLevel=0,levelTarget=0,levelFrame=0;
-const composer=$('#composer'),mic=$('#mic');
+const composer=$('#voicewrap'),mic=$('#mic');
 mic.innerHTML='<span class="mic-glyph">'+icon('mic')+'</span><span class="wave">'+'<i></i>'.repeat(5)+'</span>';
 const voiceLanguages=[['en','English'],['auto','Detect automatically'],['ur','Urdu'],['hi','Hindi'],['ar','Arabic'],['es','Spanish'],['fr','French'],['de','German'],['pt','Portuguese'],['it','Italian'],['tr','Turkish'],['ru','Russian'],['zh','Chinese'],['ja','Japanese'],['ko','Korean'],['id','Indonesian'],['bn','Bengali']];
 const voiceCommands=[
@@ -30,9 +30,8 @@ function setVoice(state){
  if(!levelFrame)levelFrame=requestAnimationFrame(animateLevel);
 }
 function animateLevel(){
- voiceLevel+=(levelTarget-voiceLevel)*.25;
- composer.style.setProperty('--level',voiceLevel.toFixed(3));
- mic.style.setProperty('--level',voiceLevel.toFixed(3));
+ voiceLevel+=(levelTarget-voiceLevel)*.22;
+ composer.style.setProperty('--level',voiceLevel.toFixed(2));
  levelFrame=voiceState==='idle'&&voiceLevel<.01?0:requestAnimationFrame(animateLevel);
 }
 function toggleVoice(){

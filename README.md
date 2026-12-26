@@ -8,7 +8,8 @@ A private AI chat app for Windows that runs entirely on your PC. Code, study and
 - **Long context.** Up to 256K tokens, with an 8-bit or 4-bit KV cache that fits 2-4x more context in the same memory.
 - **Voice input.** Tap the mic (or press Ctrl+M), speak, and the built-in Whisper model transcribes on your PC. Voice commands such as "new chat", "send", "stop" and "try again" work too.
 - **Modes for real work.** General, Code, Study (a patient tutor) and Write, each with its own instructions.
-- **Readable answers.** Markdown, tables and code blocks with syntax colors and one-click copy. Reasoning models show their thinking in a collapsible block.
+- **Rich answers.** Full Markdown with nested and task lists, aligned tables, callouts, math rendered by KaTeX ($x^2$ and $$...$$), and code blocks with syntax colors, line numbers, wrap, copy and save to file. Replies stream smoothly at 60 fps. Reasoning models show their thinking in a collapsible block.
+- **Instant first reply.** The model loads when Mote opens or when you start typing, so the answer starts right away.
 - **Your files.** Attach source code or text files up to 1 MB, edit and resend your last message, and export any chat to Markdown.
 
 ## Install
@@ -71,4 +72,4 @@ cargo test --release -- --include-ignored   # includes end-to-end chat and voice
 
 ## Credits
 
-Mote is built on [llama.cpp](https://github.com/ggml-org/llama.cpp) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT) and OpenAI Whisper weights (MIT). Mote itself is MIT licensed.
+Mote is built on [llama.cpp](https://github.com/ggml-org/llama.cpp), [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [KaTeX](https://katex.org) (all MIT) and OpenAI Whisper weights (MIT). Mote itself is MIT licensed.
