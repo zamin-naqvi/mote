@@ -15,8 +15,8 @@ aside{background:var(--aside)}
 .nav button,.side-bottom>button:last-child,#results button,aside button svg,.crumb b,.bar .model-mini,#controls>.icon,.dialog-title,dialog{color:var(--ink)}
 .nav button,.side-bottom>button:last-child{padding:9px 10px}
 .nav button.active,.side-bottom button.active,.hist:hover,.hist.selected{background:var(--active)}
-#machine,.picker,.new,#cards button,#composer,.dialog-title,dialog{background:var(--paper);border-color:var(--line)}
-#machine:hover,.picker:hover,.new:hover,#cards button:hover{background:var(--entry);border-color:var(--muted)}
+#machine,.picker,#cards button,#composer,.dialog-title,dialog{background:var(--paper);border-color:var(--line)}
+#machine:hover,.picker:hover,#cards button:hover{background:var(--entry);border-color:var(--muted)}
 #ctx,.bar .model-mini,.bar.bottom,.shortcut kbd,.message pre,.message code,.message.user,.wide.selected,#body input:not([type=range]),#system{background:var(--sunken);color:var(--ink);border-color:var(--line)}
 .bar.bottom{background:var(--entry)}
 .bar .model-mini:hover{background:var(--hover)}
