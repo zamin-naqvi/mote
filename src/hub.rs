@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::os::windows::process::CommandExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
@@ -58,32 +59,53 @@ fn hex(s: &str, n: usize) -> bool {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModelFile {
+    #[serde(default)]
     repo: String,
+    #[serde(default)]
     rev: String,
     file: String,
     size: u64,
     hash: String,
+    /// Direct download for curated packs (Hugging Face or sherpa-onnx releases).
+    #[serde(default)]
+    url: Option<String>,
+    /// Subfolder under models, such as "image/z-image-turbo" or "voice/kokoro".
+    #[serde(default)]
+    dest: Option<String>,
+    /// Unpack a .tar.bz2 archive after verification (voice packs).
+    #[serde(default)]
+    extract: bool,
+    /// Written to pack.json in the destination once the file is in place.
+    #[serde(default)]
+    manifest: Option<Value>,
 }
+const PACK_HOSTS: [&str; 2] = ["https://huggingface.co/", "https://github.com/k2-fsa/sherpa-onnx/releases/download/"];
 impl ModelFile {
     fn valid(&self) -> bool {
-        valid_repo(&self.repo)
-            && hex(&self.rev, 40)
+        let lower = self.file.to_lowercase();
+        let source = match &self.url {
+            Some(u) => PACK_HOSTS.iter().any(|h| u.starts_with(h)) && !u.contains("..") && u.len() < 400,
+            None => valid_repo(&self.repo) && hex(&self.rev, 40),
+        };
+        let pack = self.dest.is_some();
+        let kind = if pack {
+            [".gguf", ".safetensors", ".tar.bz2"].iter().any(|e| lower.ends_with(e)) && (self.extract == lower.ends_with(".tar.bz2"))
+        } else {
+            lower.ends_with(".gguf")
+                && !self.file.split(['-', '_', '.', '/']).any(|s| s.eq_ignore_ascii_case("lora") || s.eq_ignore_ascii_case("adapter"))
+        };
+        source
+            && kind
             && hex(&self.hash, 64)
             && self.file.split('/').all(safe)
-            && self.file.to_lowercase().ends_with(".gguf")
+            && self.dest.as_deref().is_none_or(|d| d.split('/').count() == 2 && d.split('/').all(safe) && ["image", "voice"].contains(&d.split('/').next().unwrap()))
             && !self.file.contains("-of-000")
-            && !self.file.to_lowercase().contains("mmproj")
-            && !self
-                .file
-                .split(['-', '_', '.', '/'])
-                .any(|s| s.eq_ignore_ascii_case("lora") || s.eq_ignore_ascii_case("adapter"))
             && (4..=250_000_000_000).contains(&self.size)
     }
     fn url(&self) -> String {
-        format!(
-            "https://huggingface.co/{}/resolve/{}/{}?download=true",
-            self.repo, self.rev, self.file
-        )
+        self.url.clone().unwrap_or_else(|| {
+            format!("https://huggingface.co/{}/resolve/{}/{}?download=true", self.repo, self.rev, self.file)
+        })
     }
     fn basename(&self) -> &str {
         self.file.rsplit('/').next().unwrap()
@@ -118,6 +140,10 @@ pub fn files(repo: &str) -> Result<Vec<ModelFile>> {
                 file: item["rfilename"].as_str()?.into(),
                 size: item["size"].as_u64()?,
                 hash: item["lfs"]["sha256"].as_str()?.into(),
+                url: None,
+                dest: None,
+                extract: false,
+                manifest: None,
             };
             f.valid().then_some(f)
         })
@@ -185,9 +211,22 @@ fn transfer(
     if !model.valid() {
         return Err("Invalid model metadata.".into());
     }
+    let folder = match &model.dest {
+        Some(d) => dir.join(d),
+        None => dir.to_owned(),
+    };
+    let dir = folder.as_path();
     fs::create_dir_all(dir).map_err(err)?;
     let dest = dir.join(model.basename());
+    if model.extract && dest.with_extension("done").exists() {
+        return finish_pack(dir, model);
+    }
     if dest.exists() {
+        // Packs share files such as the FLUX VAE; an identical file is already done.
+        if model.dest.is_some() && fs::metadata(&dest).is_ok_and(|m| m.len() == model.size) {
+            finish_pack(dir, model)?;
+            return Ok(());
+        }
         return Err("A file with this name already exists in models.".into());
     }
     let part = dir.join(format!("{}.part", model.hash));
@@ -267,7 +306,7 @@ fn transfer(
         if n == 0 {
             break;
         }
-        if first && buffer.get(..4) != Some(b"GGUF") {
+        if first && model.file.to_lowercase().ends_with(".gguf") && buffer.get(..4) != Some(b"GGUF") {
             let _ = fs::remove_file(&map);
             return Err("Not a GGUF model.".into());
         }
@@ -282,8 +321,31 @@ fn transfer(
     if dest.exists() {
         return Err("The destination already exists.".into());
     }
-    fs::rename(&part, dest).map_err(err)?;
+    fs::rename(&part, &dest).map_err(err)?;
     let _ = fs::remove_file(map);
+    if model.extract {
+        emit(json!({"type":"progress","bytes":total,"speed":0,"phase":"Unpacking"}));
+        // Windows 10+ ships bsdtar, which reads .tar.bz2 directly.
+        let status = std::process::Command::new("tar")
+            .arg("-xjf")
+            .arg(&dest)
+            .arg("-C")
+            .arg(dir)
+            .creation_flags(0x08000000)
+            .status()
+            .map_err(|e| format!("Could not unpack. {e}"))?;
+        if !status.success() {
+            return Err("Could not unpack the voice pack.".into());
+        }
+        let _ = fs::remove_file(&dest);
+        fs::write(&dest.with_extension("done"), b"").map_err(err)?;
+    }
+    finish_pack(dir, model)
+}
+fn finish_pack(dir: &Path, model: &ModelFile) -> Result<()> {
+    if let Some(manifest) = &model.manifest {
+        fs::write(dir.join("pack.json"), serde_json::to_vec_pretty(manifest).map_err(err)?).map_err(err)?;
+    }
     Ok(())
 }
 

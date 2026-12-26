@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in Mote does not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not include private chats, files or personal data.
+        For security problems, use private vulnerability reporting instead (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Model library
+        2. Pick ...
+        3. See error ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Chat
+        - Vision / images in chat
+        - Voice input
+        - Image studio
+        - Voice studio
+        - Model library / downloads
+        - Installer
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model file
+      description: Exact GGUF or pack name, for example Qwen3VL-4B-Instruct-Q4_K_M.gguf
+  - type: input
+    id: version
+    attributes:
+      label: Mote version
+      placeholder: "0.4.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: PC
+      description: Windows version, CPU, GPU and RAM (Mote shows these under This PC).
+      placeholder: Windows 11 24H2, i7-1185G7, Iris Xe, 32 GB
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message
+      description: Copy the exact text shown in Mote.
+      render: text

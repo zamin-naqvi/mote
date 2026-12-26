@@ -19,7 +19,7 @@ Invoke-Native cargo test --release --locked
 $stage = 'dist/stage'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force "$stage/models/whisper" | Out-Null
-Copy-Item Mote/Mote.exe, Mote/WebView2Loader.dll, LICENSE, README.md, ui/vendor/LICENSE-katex.txt $stage
+Copy-Item Mote/Mote.exe, Mote/WebView2Loader.dll, LICENSE.md, README.md, PRIVACY.md, TERMS.md, THIRD_PARTY_NOTICES.md, ui/vendor/LICENSE-katex.txt $stage
 Copy-Item Mote/runtime $stage -Recurse
 Copy-Item Mote/models/whisper/ggml-base-q5_1.bin "$stage/models/whisper/"
 Set-Content "$stage/models/README.txt" "Put GGUF chat models here, or download them from Model library in Mote.`r`nPut extra Whisper models (ggml-*.bin) in the whisper folder."

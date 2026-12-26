@@ -43,6 +43,28 @@ Get-ChildItem "downloads/whisper-$whisper" -Recurse -File |
 curl.exe -fsSL --retry 3 "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$whisper/LICENSE" -o Mote/runtime/whisper/LICENSE-whisper.cpp.txt
 if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the whisper.cpp license' }
 
+# stable-diffusion.cpp for Image studio: a Vulkan build and a CPU fallback.
+New-Item -ItemType Directory -Force -Path Mote/runtime/sd, Mote/runtime/sd-cpu, Mote/runtime/tts | Out-Null
+$sdBuilds = @(
+    @('master-1305-c023fca', 'sd-master-c023fca-bin-win-vulkan-x64.zip', '73F6EE64096CCBB95E9CA41A5C654A52DD608047362280436771DCE364B2ACAB', 'sd'),
+    @('master-1307-0a45f1e', 'sd-master-0a45f1e-bin-win-cpu-x64.zip', 'C607A9BFF99C0C654561E666A26D95D266E559FCA16B997B6EAE28B244C137D8', 'sd-cpu')
+)
+foreach ($b in $sdBuilds) {
+    $z = "downloads/$($b[1])"
+    Get-VerifiedFile "https://github.com/leejet/stable-diffusion.cpp/releases/download/$($b[0])/$($b[1])" $z $b[2]
+    Expand-Archive -LiteralPath $z -DestinationPath "downloads/$($b[3])-x" -Force
+    Get-ChildItem "downloads/$($b[3])-x" -File | Where-Object Name -ne 'sd-server.exe' | Copy-Item -Destination "Mote/runtime/$($b[3])"
+}
+
+# sherpa-onnx for Voice studio.
+$sherpa = 'downloads/sherpa-onnx-v2.0.4-win-x64-shared-MD-Release.tar.bz2'
+Get-VerifiedFile 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MD-Release.tar.bz2' $sherpa '5A1AD01F99CC4CCB4DFD2078D55BD96A3B22B369E9C55D293202F5851919A84A'
+New-Item -ItemType Directory -Force downloads/sherpa-x | Out-Null
+tar -xjf $sherpa -C downloads/sherpa-x
+$bin = 'downloads/sherpa-x/sherpa-onnx-v2.0.4-win-x64-shared-MD-Release/bin'
+Copy-Item "$bin/sherpa-onnx-offline-tts.exe", "$bin/onnxruntime.dll", "$bin/onnxruntime_providers_shared.dll" Mote/runtime/tts
+curl.exe -fsSL --retry 3 'https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE' -o Mote/runtime/tts/LICENSE-sherpa-onnx.txt
+
 # Built-in multilingual Whisper base model (5-bit, 57 MB).
 $hf = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1'
 Get-VerifiedFile "$hf/ggml-base-q5_1.bin" 'Mote/models/whisper/ggml-base-q5_1.bin' '422F1AE452ADE6F30A004D7E5C6A43195E4433BC370BF23FAC9CC591F01A8898'

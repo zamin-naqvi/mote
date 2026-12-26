@@ -2,9 +2,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data: blob:; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <title>Mote</title><style>/*STYLE*/
 /*PANELS*/
+/*URBANIST*/
 /*KATEXCSS*/
 /*FEATURES*/</style>
 </head>
@@ -32,6 +33,11 @@
     <button data-action="downloads" data-icon="download">Downloads<kbd id="dlBadge"></kbd></button>
     <button data-action="prompts" data-icon="book">Prompt library</button>
   </div>
+  <div class="nav block">
+    <h3>Create</h3>
+    <button data-action="imageStudio" data-icon="image">Image studio</button>
+    <button data-action="voiceStudio" data-icon="wave">Voice studio</button>
+  </div>
   <div class="block recent">
     <button id="recents" data-action="recents"><h3>Recent chats</h3><i data-icon="down"></i></button>
     <div id="history"></div>
@@ -44,7 +50,7 @@
 <main>
   <header class="drag">
     <div class="crumb"><span>Workspace</span><span class="slash">/</span><b id="title">New chat</b></div>
-    <button class="picker" data-action="models"><i class="logo"></i><strong class="model">Select model</strong><span id="ctx"></span><i data-icon="down"></i></button>
+    <button class="picker" data-action="modelMenu" aria-haspopup="listbox" aria-expanded="false" title="Choose a model"><i class="logo"></i><strong class="model">Select model</strong><i class="vision-badge" data-icon="eye" title="Sees images" hidden></i><span id="ctx"></span><i data-icon="down"></i></button>
     <div class="tools"><button data-action="performance" id="status"><i class="dot"></i>Offline</button><button class="icon" id="export" data-action="export" title="Export chat as Markdown (Ctrl+E)" data-icon="export" hidden></button><button class="icon" data-action="theme" title="Toggle dark mode" data-icon="moon"></button><button class="icon" data-action="settings" title="Settings" data-icon="sliders"></button></div>
   </header>
   <section id="page" hidden></section>
@@ -64,15 +70,15 @@
     <div id="composer">
       <div class="aura" aria-hidden="true"></div>
       <div class="bar">
-        <button class="model-mini" data-action="models"><i class="logo"></i><strong class="model">Select model</strong><i data-icon="down"></i></button>
+        <button class="model-mini" data-action="modelMenu" aria-haspopup="listbox" aria-expanded="false" title="Choose a model"><i class="logo"></i><strong class="model">Select model</strong><i class="vision-badge" data-icon="eye" title="Sees images" hidden></i><i data-icon="down"></i></button>
         <span class="separator"></span>
-        <button data-action="modePicker" id="style">General</button>
+        <button data-action="modePicker" id="style" aria-haspopup="listbox" aria-expanded="false">General</button>
         <button id="context" data-action="performance"></button>
       </div>
       <div id="file" hidden></div>
       <textarea id="prompt" rows="2" maxlength="524288" placeholder="Ask anything…" spellcheck="false" aria-label="Message Mote"></textarea>
       <div class="bar bottom">
-        <button class="icon" data-action="attach" title="Attach a text file" data-icon="clip"></button>
+        <button class="icon" data-action="attach" title="Attach images or files (you can also paste or drop them)" data-icon="clip"></button>
         <button class="icon" data-action="prompts" title="Prompt library" data-icon="book"></button>
         <span class="separator"></span>
         <span class="shortcut"><kbd>Shift</kbd> + <kbd>Enter</kbd> for new line</span>
@@ -91,5 +97,10 @@
 <script>/*SCRIPT*/
 /*MARKDOWN*/
 /*VOICE*/
-/*PAGES*/</script>
+/*PAGES*/
+/*MENU*/
+/*CATALOG*/
+/*PACKS*/
+/*STUDIO*/
+/*LEGAL*/</script>
 </body></html>

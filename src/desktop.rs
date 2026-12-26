@@ -19,6 +19,7 @@ use tao::{
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use wry::{DragDropEvent, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
+pub const BROWSER_ARGS: &str = "--disable-features=Translate,msSmartScreenProtection,OptimizationHints --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-first-run --no-pings --proxy-server=http://127.0.0.1:9";
 enum Action {
     Input(Value),
     Output(Value),
@@ -46,9 +47,32 @@ fn describe(path: &Path) -> Option<Value> {
         return None;
     }
     let header = crate::gguf::inspect(path)?;
+    let vision = !header.projector && crate::gguf::projector_for(path).is_some();
     Some(
-        json!({"path":path,"name":path.file_stem()?.to_string_lossy(),"size":path.metadata().ok()?.len(),"context":header.context,"adapter":header.adapter}),
+        json!({"path":path,"name":path.file_stem()?.to_string_lossy(),"size":path.metadata().ok()?.len(),"context":header.context,
+            "adapter":header.adapter,"projector":header.projector,"vision":vision}),
     )
+}
+const IMAGE_LIMIT: u64 = 30 * 1024 * 1024;
+fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&e.to_ascii_lowercase().as_str()))
+}
+/// Read an image as a data URL; the UI resizes it before sending it to the model.
+fn read_image(path: &Path) -> Result<Value, String> {
+    use base64::Engine as _;
+    if path.metadata().map_err(|e| e.to_string())?.len() > IMAGE_LIMIT {
+        return Err("Choose an image smaller than 30 MB.".into());
+    }
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    let ext = path.extension().unwrap().to_string_lossy().to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "jpg" | "jpeg" => "jpeg",
+        other => other,
+    };
+    Ok(json!({"type":"attachImage","name":path.file_name().unwrap().to_string_lossy(),
+        "data":format!("data:image/{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))}))
 }
 fn scan(dir: &Path, extra: &[PathBuf]) -> Vec<Value> {
     let mut paths: Vec<PathBuf> = fs::read_dir(dir.join("models"))
@@ -151,6 +175,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("/*MARKDOWN*/", include_str!("../ui/markdown.js"))
         .replace("/*VOICE*/", include_str!("../ui/voice.js"))
         .replace("/*PAGES*/", include_str!("../ui/pages.js"))
+        .replace("/*MENU*/", include_str!("../ui/menu.js"))
+        .replace("/*CATALOG*/", include_str!("../ui/catalog.js"))
+        .replace("/*PACKS*/", include_str!("../ui/packs.js"))
+        .replace("/*STUDIO*/", include_str!("../ui/studio.js"))
+        .replace("/*LEGAL*/", include_str!("../ui/legal.js"))
+        .replace("/*LEGALDATA*/", &format!("const LEGAL={};", json!({"privacy":include_str!("../PRIVACY.md"),"terms":include_str!("../TERMS.md"),"notices":include_str!("../THIRD_PARTY_NOTICES.md")})))
+        .replace("/*URBANIST*/", include_str!("../ui/vendor/urbanist.css"))
         .replace("/*SCRIPT*/", include_str!("../ui/app.js"));
     // WebView2 may report the initial NavigateToString as a data URI.
     // Allow the single embedded document and refuse subsequent navigation.
@@ -160,7 +191,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_browser_accelerator_keys(false).with_default_context_menus(false)
         // The UI never needs the network (IPC and inline HTML only). A dead proxy stops
         // WebView2's own background requests (experiments, reputation checks, telemetry).
-        .with_additional_browser_args("--disable-features=Translate,msSmartScreenProtection,OptimizationHints --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-first-run --no-pings --proxy-server=http://127.0.0.1:9")
+        .with_additional_browser_args(BROWSER_ARGS)
         .with_navigation_handler(move |_|first_document.replace(false))
         .with_new_window_req_handler(|_,_|wry::NewWindowResponse::Deny)
         .with_drag_drop_handler(move|e|{
@@ -171,10 +202,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Ok(v)=serde_json::from_str(r.body()){let _=ipc.send_event(Action::Input(v));}
         }).with_html(html).build(&window)?;
     let mut active = None;
+    let images_dir = data.join("images");
+    let audio_dir = data.join("audio");
+    let image_job = crate::media::Job::default();
+    let voice_job = crate::media::Job::default();
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         let _keep_context = &context;
         match event {
+            Event::WindowEvent { window_id, .. } if window_id != window.id() => {}
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -224,10 +260,19 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             notice(&proxy, crate::gguf::ADAPTER_NOTICE);
                             continue;
                         }
+                        if model["projector"] == true {
+                            notice(&proxy, "This is a vision projector (mmproj). Put it in the same folder as its chat model, and that model can see images.");
+                            continue;
+                        }
                         if !extra.contains(&p) && !p.starts_with(dir.join("models")) {
                             extra.push(p.clone());
                         }
                         selected = Some(p);
+                    } else if is_image(&p) {
+                        match read_image(&p) {
+                            Ok(v) => output(&proxy, v),
+                            Err(e) => notice(&proxy, e),
+                        }
                     } else {
                         match read_text(&p) {
                             Ok(v) => output(&proxy, v),
@@ -256,7 +301,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     output(
                         &proxy,
                         json!({"type":"init","models":models,"state":state,"cores":cores,
-                            "whisper":voice::models(&dir),"version":env!("CARGO_PKG_VERSION")}),
+                            "whisper":voice::models(&dir),"version":env!("CARGO_PKG_VERSION"),
+                            "home":env::var_os("USERPROFILE").map(PathBuf::from),
+                        "packs":crate::media::packs(&dir)}),
                     );
                     output(&proxy, memory());
                     let (p, d) = (proxy.clone(), dir.clone());
@@ -308,6 +355,44 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     if let Err(e) = voice.start(dir.clone(), data.clone(), options, move |v| output(&p, v)) {
                         output(&proxy, json!({"type":"voiceEnd","error":e}));
                     }
+                }
+                "packs" => output(&proxy, json!({"type":"packs","packs":crate::media::packs(&dir)})),
+                "gallery" => {
+                    let (p, d) = (proxy.clone(), images_dir.clone());
+                    thread::spawn(move || output(&p, json!({"type":"gallery","items":crate::media::gallery(&d)})));
+                }
+                "image" => {
+                    if image_job.busy() {
+                        return;
+                    }
+                    let p = proxy.clone();
+                    let gpu = v["gpu"] != false;
+                    crate::media::generate_image(dir.clone(), images_dir.clone(), v["request"].clone(), image_job.clone(), gpu, move |v| output(&p, v));
+                }
+                "imageCancel" => image_job.cancel(),
+                "speak" => {
+                    if voice_job.busy() {
+                        return;
+                    }
+                    let p = proxy.clone();
+                    crate::media::speak(dir.clone(), audio_dir.clone(), v["request"].clone(), voice_job.clone(), move |v| output(&p, v));
+                }
+                "saveMedia" => {
+                    let src = v["path"].as_str().map(PathBuf::from).filter(|s| s.starts_with(&images_dir) || s.starts_with(&audio_dir));
+                    if let Some(src) = src.filter(|s| s.is_file()) {
+                        let ext = src.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+                        if let Some(to) = rfd::FileDialog::new().set_parent(&window).set_file_name(src.file_name().unwrap().to_string_lossy()).add_filter(&ext, &[&ext]).save_file() {
+                            match fs::copy(&src, &to) {
+                                Ok(_) => notice(&proxy, "Saved"),
+                                Err(e) => notice(&proxy, format!("Could not save. {e}")),
+                            }
+                        }
+                    }
+                }
+                "revealMedia" => {
+                    let folder = if v["kind"] == "audio" { audio_dir.clone() } else { images_dir.clone() };
+                    let _ = fs::create_dir_all(&folder);
+                    let _ = std::process::Command::new("explorer.exe").arg(&folder).spawn();
                 }
                 "voiceStop" => voice.stop(),
                 "voiceCancel" => voice.cancel(),
@@ -392,7 +477,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         {
                             let _ = proxy.send_event(Action::Import(files));
                         }
-                    } else if let Some(file) = dialog
+                    } else if let Some(files) = dialog
+                        .add_filter(
+                            "Images, text and code",
+                            &[
+                                "png", "jpg", "jpeg", "webp", "gif", "bmp", "txt", "md", "csv", "json", "log", "rs", "py",
+                                "js", "ts", "tsx", "jsx", "html", "css", "c", "h", "cpp", "hpp", "cs", "java", "kt", "go",
+                                "rb", "php", "swift", "sql", "sh", "ps1", "bat", "toml", "yaml", "yml", "xml", "ini", "tex",
+                            ],
+                        )
+                        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
                         .add_filter(
                             "Text and code",
                             &[
@@ -403,9 +497,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             ],
                         )
                         .add_filter("All files", &["*"])
-                        .pick_file()
+                        .pick_files()
                     {
-                        let _ = proxy.send_event(Action::Import(vec![file]));
+                        let _ = proxy.send_event(Action::Import(files));
                     }
                 }
                 "refresh" => {
@@ -449,6 +543,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "close" => {
                     voice.cancel();
+                    image_job.cancel();
                     engine.unload();
                     *flow = ControlFlow::Exit;
                 }

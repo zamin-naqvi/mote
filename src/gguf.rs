@@ -13,6 +13,41 @@ fn number(reader: &mut impl Read, width: usize) -> Option<u64> {
 pub struct Header {
     pub context: Option<u64>,
     pub adapter: bool,
+    pub projector: bool,
+}
+
+/// Find the vision projector for a model: an mmproj GGUF in the same folder whose
+/// name shares the model's base name, or the only mmproj there.
+pub fn projector_for(model: &Path) -> Option<std::path::PathBuf> {
+    let dir = model.parent()?;
+    let norm = |s: &str| {
+        let s = s.to_lowercase().replace(['_', '.', ' '], "-");
+        let s = s.trim_start_matches("mmproj-").trim_end_matches("-mmproj").to_owned();
+        // Drop the quantization suffix, e.g. -q4-k-m, -f16, -bf16.
+        let parts: Vec<&str> = s.split('-').filter(|p| *p != "mmproj").collect();
+        let keep = parts.iter().position(|p| {
+            p.starts_with('q') && p[1..].chars().next().is_some_and(|c| c.is_ascii_digit())
+                || matches!(*p, "f16" | "f32" | "bf16" | "iq1" | "iq2" | "iq3" | "iq4" | "gguf")
+        });
+        parts[..keep.unwrap_or(parts.len())].join("-")
+    };
+    let stem = norm(&model.file_stem()?.to_string_lossy());
+    let projectors: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+                && p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("mmproj"))
+        })
+        .collect();
+    projectors
+        .iter()
+        .find(|p| {
+            let n = norm(&p.file_stem().unwrap().to_string_lossy());
+            !n.is_empty() && (stem.starts_with(&n) || n.starts_with(&stem))
+        })
+        .cloned()
 }
 
 pub const ADAPTER_NOTICE: &str = "This GGUF is a LoRA adapter. It needs a matching base model. Select a complete chat model instead.";
@@ -42,12 +77,16 @@ pub fn inspect(path: &Path) -> Option<Header> {
             // Stop at arrays (such as the tokenizer vocabulary). Keep metadata already read.
             _ => break,
         };
-        if ty == 8 && (key == b"general.type" || key == b"adapter.type") && size <= 64 {
+        if ty == 8 && (key == b"general.type" || key == b"adapter.type" || key == b"general.architecture") && size <= 64 {
             let mut value = vec![0; size as usize];
             r.read_exact(&mut value).ok()?;
             if value == b"adapter" || value == b"lora" {
                 header.adapter = true;
                 break;
+            }
+            // Vision projectors (mmproj) pair with a chat model; they cannot chat alone.
+            if value == b"clip" || value == b"mmproj" {
+                header.projector = true;
             }
             continue;
         }
@@ -75,6 +114,19 @@ mod tests {
         let n = header.context.unwrap();
         println!("Model context = {n}");
         assert!(n >= 16384);
+    }
+    #[test]
+    fn pairs_projectors() {
+        let dir = std::env::temp_dir().join(format!("mote-mmproj-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["SmolVLM-256M-Instruct-Q8_0.gguf", "mmproj-SmolVLM-256M-Instruct-f16.gguf", "Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf", "Qwen2.5-VL-7B-Instruct-mmproj-f16.gguf"] {
+            std::fs::write(dir.join(f), b"GGUF").unwrap();
+        }
+        let p = super::projector_for(&dir.join("SmolVLM-256M-Instruct-Q8_0.gguf")).unwrap();
+        assert!(p.ends_with("mmproj-SmolVLM-256M-Instruct-f16.gguf"));
+        let p = super::projector_for(&dir.join("Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf")).unwrap();
+        assert!(p.ends_with("Qwen2.5-VL-7B-Instruct-mmproj-f16.gguf"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn identifies_renamed_adapter() {

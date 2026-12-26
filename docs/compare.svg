@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="470" viewBox="0 0 820 470" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#4f9dff"/><stop offset="1" stop-color="#9d63ff"/></linearGradient>
+    <symbol id="y" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#16a34a"/><path d="M5.5 10.3l3 3 6-6.5" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="m" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#ca8a04"/><path d="M6 10h8" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="n" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#3a3a43"/><path d="M7 7l6 6M13 7l-6 6" stroke="#9a9aa3" stroke-width="2" stroke-linecap="round"/></symbol>
+  </defs>
+  <rect width="820" height="470" rx="18" fill="#141418"/>
+  <text x="32" y="44" fill="#f2f2f5" font-size="21" font-weight="700">How Mote compares</text>
+  <text x="32" y="68" fill="#9a9aa3" font-size="13">Built-in features of popular local AI apps for Windows, from their public docs. Corrections welcome.</text>
+  <rect x="300" y="86" width="96" height="356" rx="12" fill="url(#g)" opacity=".16"/>
+  <g font-size="13.5" font-weight="650" fill="#f2f2f5" text-anchor="middle">
+    <text x="348" y="110" fill="#c9b5ff">Mote</text><text x="444" y="110">Ollama</text><text x="540" y="110">LM Studio</text><text x="636" y="110">Jan</text><text x="732" y="110">GPT4All</text>
+  </g>
+  <g font-size="13.5" fill="#d8d8de">
+    <text x="32" y="148">Open source</text>
+    <text x="32" y="184">Desktop chat app</text>
+    <text x="32" y="220">Offline by default</text>
+    <text x="32" y="256">GPU on Intel, AMD and NVIDIA</text>
+    <text x="32" y="292">Understands images</text>
+    <text x="32" y="328">Voice input, offline</text>
+    <text x="32" y="364">Image generation</text>
+    <text x="32" y="400">Text to speech</text>
+    <text x="32" y="436">Math (LaTeX) in replies</text>
+  </g>
+  <g>
+    <!-- Mote -->
+    <use href="#y" x="338" y="134" width="20" height="20"/><use href="#y" x="338" y="170" width="20" height="20"/><use href="#y" x="338" y="206" width="20" height="20"/><use href="#y" x="338" y="242" width="20" height="20"/><use href="#y" x="338" y="278" width="20" height="20"/><use href="#y" x="338" y="314" width="20" height="20"/><use href="#y" x="338" y="350" width="20" height="20"/><use href="#y" x="338" y="386" width="20" height="20"/><use href="#y" x="338" y="422" width="20" height="20"/>
+    <!-- Ollama -->
+    <use href="#y" x="434" y="134" width="20" height="20"/><use href="#m" x="434" y="170" width="20" height="20"/><use href="#y" x="434" y="206" width="20" height="20"/><use href="#m" x="434" y="242" width="20" height="20"/><use href="#y" x="434" y="278" width="20" height="20"/><use href="#n" x="434" y="314" width="20" height="20"/><use href="#n" x="434" y="350" width="20" height="20"/><use href="#n" x="434" y="386" width="20" height="20"/><use href="#n" x="434" y="422" width="20" height="20"/>
+    <!-- LM Studio -->
+    <use href="#n" x="530" y="134" width="20" height="20"/><use href="#y" x="530" y="170" width="20" height="20"/><use href="#y" x="530" y="206" width="20" height="20"/><use href="#y" x="530" y="242" width="20" height="20"/><use href="#y" x="530" y="278" width="20" height="20"/><use href="#n" x="530" y="314" width="20" height="20"/><use href="#n" x="530" y="350" width="20" height="20"/><use href="#n" x="530" y="386" width="20" height="20"/><use href="#y" x="530" y="422" width="20" height="20"/>
+    <!-- Jan -->
+    <use href="#y" x="626" y="134" width="20" height="20"/><use href="#y" x="626" y="170" width="20" height="20"/><use href="#y" x="626" y="206" width="20" height="20"/><use href="#y" x="626" y="242" width="20" height="20"/><use href="#m" x="626" y="278" width="20" height="20"/><use href="#n" x="626" y="314" width="20" height="20"/><use href="#n" x="626" y="350" width="20" height="20"/><use href="#n" x="626" y="386" width="20" height="20"/><use href="#y" x="626" y="422" width="20" height="20"/>
+    <!-- GPT4All -->
+    <use href="#y" x="722" y="134" width="20" height="20"/><use href="#y" x="722" y="170" width="20" height="20"/><use href="#y" x="722" y="206" width="20" height="20"/><use href="#y" x="722" y="242" width="20" height="20"/><use href="#n" x="722" y="278" width="20" height="20"/><use href="#n" x="722" y="314" width="20" height="20"/><use href="#n" x="722" y="350" width="20" height="20"/><use href="#n" x="722" y="386" width="20" height="20"/><use href="#n" x="722" y="422" width="20" height="20"/>
+  </g>
+</svg>

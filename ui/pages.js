@@ -33,12 +33,26 @@ function showPage(name,title,html){
  panel.innerHTML=`<div class="pagebody"><button class="return" data-action="back">${icon('back')} Back to chat</button><h1>${title}</h1>${html}</div>`;
 }
 const tabs=(labels,current,action)=>'<div class="tabs">'+labels.map((s,i)=>`<button data-action="${action}" data-n="${i}" class="${s===current?'selected':''}">${s}</button>`).join('')+'</div>';
-const groups=['Appearance','Inference','Voice','Downloads','Privacy'];
+const groups=['Appearance','Inference','Voice','Downloads','Privacy','Legal'];
+const ddValues={};
+const settingValue=key=>key==='offline'?!settings.online:key==='voiceModel'?settings.voiceModel||whisper[0]?.path:settings[key];
 function setting(key,title,help,values){
- const current=key==='offline'?!settings.online:key==='voiceModel'?settings.voiceModel||whisper[0]?.path:settings[key];
- const control=values==='toggle'?`<input role="switch" type="checkbox" data-key="${key}" ${current?'checked':''}>`:
- `<select data-key="${key}">${values.map(v=>{const [value,label]=Array.isArray(v)?v:[v,v];return `<option value="${esc(value)}" ${current===value?'selected':''}>${esc(label)}</option>`}).join('')}</select>`;
- return `<label class="pref"><span>${title}<small>${help}</small></span>${control}</label>`;
+ const value=settingValue(key);
+ if(values==='toggle')return `<label class="pref"><span>${title}<small>${help}</small></span><input role="switch" type="checkbox" data-key="${key}" ${value?'checked':''}></label>`;
+ ddValues[key]=values.map(v=>Array.isArray(v)?v:[v,v]);
+ const label=(ddValues[key].find(([v])=>v===value)||ddValues[key][0]||['',''])[1];
+ return `<div class="pref"><span>${title}<small>${help}</small></span><button class="select-btn" data-action="dd" data-key="${key}" aria-haspopup="listbox" aria-expanded="false"><span>${esc(label)}</span>${icon('down')}</button></div>`;
+}
+function applySetting(key,value){
+ const restart=['context','threads','kv','gpu','spec','think'];
+ if(busy&&restart.includes(key)){openSettings();return toast('Wait for the reply to finish.')}
+ if(restart.includes(key))release();
+ if(key==='offline'){setOnline(!value);openSettings();return}
+ settings[key]=value;
+ save();chromeUI();scheduleRelease();
+ if(restart.includes(key)||key==='preload')preload();
+ const btn=panel.querySelector('.select-btn[data-key="'+key+'"] span');
+ if(btn)btn.textContent=(ddValues[key].find(([v])=>v===value)||[,value])[1];
 }
 function openSettings(){
  let content='';
@@ -61,6 +75,12 @@ function openSettings(){
   setting('idle','Unload when idle','Free memory between sessions.',[[1,'1 minute'],[5,'5 minutes'],[15,'15 minutes'],[30,'30 minutes'],[0,'Never']])+
   [['temperature','Temperature','General mode only. Code, Study and Write modes set their own.',0,1.5,.05],['top_p','Top P','Limit sampling to the most likely tokens.',.05,1,.05],['min_p','Min P','Drop unlikely tokens. Keeps small models on track.',0,.3,.01],['repeat_penalty','Repeat penalty','Discourage loops and repeated phrases.',1,1.5,.01]].map(([k,t,d,a,b,s])=>`<label class="pref"><span>${t}<small>${d}</small></span><output>${settings[k]}</output><input type="range" min="${a}" max="${b}" step="${s}" value="${settings[k]}" data-key="${k}"></label>`).join('')+
   `<label class="pref vertical">System prompt<textarea id="system" data-key="system" placeholder="How should the model respond?">${esc(settings.system)}</textarea></label>`;
+ }else if(group==='Legal'){
+  content='<div class="pref warn"><i class="tile">'+icon('shield')+'</i><span>You are in control, and responsible<small>Mote runs models locally and the developers never see your data. Whatever you generate, and every model you choose to download and run, is your responsibility. AI output can be wrong; check it before relying on it.</small></span></div>'+
+  '<div class="pref"><span>Privacy policy<small>What stays on your PC, and the only times Mote uses the internet.</small></span><button class="soft" data-action="legal" data-key="privacy">Read</button></div>'+
+  '<div class="pref"><span>Terms of use<small>Acceptable use, no warranty, and limits of liability.</small></span><button class="soft" data-action="legal" data-key="terms">Read</button></div>'+
+  '<div class="pref"><span>Third-party notices<small>Open-source components and model licenses.</small></span><button class="soft" data-action="legal" data-key="notices">Read</button></div>'+
+  '<div class="pref"><span>Your agreement<small>'+(settings.termsAt?'Accepted on '+new Date(settings.termsAt).toLocaleDateString():'Not accepted yet')+' · Mote '+esc(version)+' · MIT License</small></span><button class="soft" data-action="showTerms">Review</button></div>';
  }else if(group==='Voice'){
   content=(whisper.length?setting('voiceModel','Whisper model','Speech is transcribed on this PC. Add ggml-*.bin models to models\\whisper for higher accuracy.',whisper.map(w=>[w.path,w.name+' · '+fmtSize(w.size)])):'<div class="pref"><span>No Whisper model<small>Put a ggml-*.bin model in models\\whisper beside Mote.exe.</small></span></div>')+
   setting('voiceLang','Spoken language','Pick your language for the best accuracy.',voiceLanguages)+
@@ -83,15 +103,20 @@ panel.addEventListener('input',e=>{
 panel.addEventListener('change',e=>{
  const el=e.target,key=el.dataset.key;
  if(!key)return;
- const restart=['context','threads','kv','gpu','spec','think'];
- if(busy&&restart.includes(key)){openSettings();return toast('Wait for the reply to finish.')}
- if(restart.includes(key))release();
- if(key==='offline'){setOnline(!el.checked);openSettings();return}
- settings[key]=el.type==='checkbox'?el.checked:typeof settings[key]==='number'?+el.value:el.value;
- save();chromeUI();scheduleRelease();
- if(restart.includes(key)||key==='preload')preload();
+ applySetting(key,el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value);
 });
-const libraryTabs=['Discover','On this PC'];
+const libraryTabs=['Chat','Vision','Image','Voice','On this PC'];
+const tierDot=f=>'<i class="fit '+f.tier+'"></i>'+esc(f.label);
+function curated(kind){
+ const ids=Object.keys(packInfo[kind]);
+ const intro={vision:'Vision models understand images you attach or paste. Each download includes its vision projector.',image:'Image models for Image studio. Generation runs on this PC.',voice:'Voices for Voice studio. Speech is generated on this PC.'}[kind];
+ return '<p>'+intro+'</p><div class="packs">'+ids.map(id=>{
+  const info=packInfo[kind][id],f=fit(kind,id),state=packState(kind,id);
+  const btn=state==='installed'?(kind==='vision'?'<button class="soft" data-action="usePack" data-key="'+id+'">'+icon('check')+' Use</button>':'<button class="soft" disabled>'+icon('check')+' Installed</button>'):
+   state==='queued'?'<button class="soft" data-action="downloads">Queued</button>':'<button class="primary" data-action="getPack" data-key="'+kind+'/'+id+'">'+icon('download')+' '+fmtSize(f.size)+'</button>';
+  return '<div class="pack"><div class="pack-top"><b>'+esc(info.name)+'</b>'+(info.tag?'<em>'+esc(info.tag)+'</em>':'')+'</div><p>'+esc(info.desc)+'</p><div class="pack-foot"><span>'+tierDot(f)+(f.tps?' · ~'+Math.round(f.tps)+' tok/s':'')+'</span>'+btn+'</div></div>';
+ }).join('')+'</div>';
+}
 const presets=['Qwen3-4B','Qwen3-8B','Qwen3-30B-A3B','Qwen2.5-Coder','gpt-oss-20b','Gemma-3','DeepSeek-R1-Distill','Phi-4-mini','Llama-3.2-3B'];
 function setOnline(on){
  settings.online=on;send('network',{allow:on});save();chromeUI();
@@ -111,16 +136,20 @@ function fetchHub(){
  paintLibrary();
 }
 function openLibrary(){
- if(!settings.online&&tab==='Discover'){paintLibrary();return}
- if(!results.length&&!repo&&!waiting&&tab==='Discover'){fetchHub();return}
+ if(!libraryTabs.includes(tab))tab='Chat';
+ if(['Image','Voice'].includes(tab))send('packs');
+ if(!settings.online&&tab==='Chat'){paintLibrary();return}
+ if(!results.length&&!repo&&!waiting&&tab==='Chat'){fetchHub();return}
  paintLibrary();
 }
 function paintLibrary(){
  let content='';
  if(tab==='On this PC'){
   content='<div class="subline"><span>Drop a GGUF here or open it from disk.</span><button class="soft" data-action="refresh">'+icon('retry')+' Refresh</button></div><div class="sheet">'+
-  models.map((m,i)=>`<div class="pref"><i class="tile">${icon('box')}</i><span title="${esc(m.path)}">${esc(pretty(m))}<small>${esc(m.name)} · ${fmtSize(m.size)}${m.context?' · '+m.context.toLocaleString()+' context':''}</small>${m.adapter?'<small>Requires a matching base model. Cannot run on its own.</small>':''}</span>${m.adapter?'<small>LoRA adapter</small>':'<button class="soft" data-action="select" data-n="'+i+'">'+(m===pick()?icon('check')+' Selected':'Use model')+'</button>'}</div>`).join('')+
+  models.map((m,i)=>`<div class="pref"><i class="tile">${icon(m.vision||m.projector?'eye':'box')}</i><span title="${esc(m.path)}">${esc(pretty(m))}<small>${esc(m.name)} · ${fmtSize(m.size)}${m.context&&!m.projector?' · '+m.context.toLocaleString()+' context':''}${m.vision?' · Sees images':''}</small>${m.adapter?'<small>Requires a matching base model. Cannot run on its own.</small>':m.projector?'<small>Gives the chat model in this folder the ability to see images.</small>':''}</span>${m.adapter?'<small>LoRA adapter</small>':m.projector?'<small>Vision projector</small>':'<button class="soft" data-action="select" data-n="'+i+'">'+(m===pick()?icon('check')+' Selected':'Use model')+'</button>'}</div>`).join('')+
   (!models.length?'<div class="pref">No local models yet</div>':'')+'</div>';
+ }else if(tab==='Vision'||tab==='Image'||tab==='Voice'){
+  content=curated(tab.toLowerCase());
  }else if(!settings.online){
   content='<div class="sheet offline-card"><div class="pref"><i class="tile">'+icon('lock')+'</i><span>Offline mode is on<small>Mote is not connected to the internet. To get a new model, allow downloads from Hugging Face, or open a GGUF file you already have.</small></span><button class="primary" data-action="goOnline">'+icon('globe')+' Allow downloads</button></div></div>';
  }else {
@@ -133,7 +162,8 @@ function paintLibrary(){
    content+='<div class="sheet">'+versions.map((m,i)=>{
      const installed=models.some(x=>x.name===m.file.split('/').pop().slice(0,-5)&&x.size===m.size);
      const pending=queue.some(x=>x.hash===m.hash);
-     return `<div class="pref"><span>${esc(m.file)}<small>${fmtSize(m.size)}${m.size>available?' · Larger than free RAM':''}</small></span><button class="soft" data-action="${pending?'downloads':'getModel'}" data-n="${i}" ${installed?'disabled':''}>${installed?'Installed':pending?'Queued':icon('download')+' Download'}</button></div>`;
+     const proj=/mmproj/i.test(m.file);
+     return `<div class="pref"><span>${proj?icon('eye')+' ':''}${esc(m.file)}<small>${fmtSize(m.size)} · ${proj?'Vision projector. Download it next to the model so the model can see images':fitLabel(m.size)}</small></span><button class="soft" data-action="${pending?'downloads':'getModel'}" data-n="${i}" ${installed?'disabled':''}>${installed?'Installed':pending?'Queued':icon('download')+' Download'}</button></div>`;
    }).join('')+(!versions.length?'<div class="pref">No supported single-file GGUFs with a published SHA-256.</div>':'')+'</div>';
   }else {
    content+='<div class="subline"><span>'+(query?'Search results':'Popular GGUF models')+'</span><span>Hugging Face · by downloads</span></div><div class="catalog">'+results.map((m,i)=>{
@@ -142,7 +172,7 @@ function paintLibrary(){
    }).join('')+'</div>'+(!results.length?'<p>No matches. Try a family name like Qwen.</p>':'');
   }
  }
- showPage('models','Model library','<div class="subline">'+tabs(libraryTabs,tab,'tab')+'<button class="soft" data-action="open">'+icon('plus')+' Open GGUF</button></div>'+content);
+ showPage('models','Model library','<div class="subline">'+tabs(libraryTabs,tab,'tab')+'<button class="soft" data-action="open">'+icon('plus')+' Open GGUF</button></div>'+content+'<p class="third-party">'+icon('shield')+' Models are made and published by third parties, not by Mote. You choose what to download and how you use it; check each model’s license. <button class="linkish" data-action="legal" data-key="terms">Terms of use</button></p>');
  if($('#hubSearch'))$('#hubSearch').onsubmit=e=>{e.preventDefault();query=$('#term').value.trim();fetchHub()};
 }
 
@@ -152,7 +182,7 @@ function renderDownloads(){
   const running=i===0&&activeDownload;
   const pct=Math.min(100,100*(i?0:progress.bytes||0)/m.size);
   const speed=running&&progress.speed?' · '+(progress.speed/1e6).toFixed(1)+' MB/s · '+Math.ceil((m.size-progress.bytes)/progress.speed)+'s left':'';
-  return `<div class="pref"><span>${esc(m.file)}<small>${esc(m.repo)} · ${fmtSize(m.size)}</small>
+  return `<div class="pref"><span>${esc(m.file)}<small>${esc(m.label||m.repo)} · ${fmtSize(m.size)}</small>
    ${i?'':`<progress value="${pct}" max="100"></progress><small>${esc(progress.phase||'Paused')} · ${pct.toFixed(1)}%${speed}</small>`}
    </span>${i?'Queued':`<button class="soft" data-action="${running?'pause':'resume'}">${running?'Pause':'Resume'}</button>`}
    ${running?'':`<button class="icon" title="Remove from queue, keep partial data" data-action="unqueue" data-n="${i}">${icon('x')}</button>`}</div>`
@@ -177,19 +207,33 @@ function pageEvent(e){
   if(e.seq!==hubSeq)return true;
   waiting=false;notice=e.error||'';
   if(repo)versions=e.rows||[];else results=e.rows||[];
-  if(page==='models'&&tab==='Discover')paintLibrary();
+  if(page==='models'&&tab==='Chat')paintLibrary();
   return true;
  case 'progress':progress=e;applyStyle();if(page==='downloads')renderDownloads();return true;
  case 'downloadEnd':
   activeDownload=false;
   if(e.error){progress.phase=e.error;progress.speed=0;if(e.error!=='Paused')toast(e.error)}
-  else{toast('Model verified and added to your library');queue.shift();progress={};save();startNext()}
+  else{
+   const done=queue.shift(),more=queue.some(q=>q.pack&&q.pack===done.pack);
+   if(!more)toast((done.label||'Model')+' is ready');
+   if(done.dest)send('packs');
+   progress={};save();startNext();
+   if(!queue.length&&settings.autoOffline){settings.autoOffline=false;setOnline(false)}
+   if(page==='models')paintLibrary();
+  }
   applyStyle();if(page==='downloads')renderDownloads();return true;
  default:return false;
  }
 }
 Object.assign(actions,{
- back:backChat,downloads:renderDownloads,discover:()=>{tab='Discover';repo='';openLibrary()},installed:()=>{tab='On this PC';openLibrary()},
+ dd:(_,el)=>{
+  const key=el.dataset.key,value=settingValue(key);
+  openMenu(el,ddValues[key].map(([v,label])=>({value:v,label:String(label),selected:v===value})),it=>applySetting(key,it.value));
+ },
+ back:backChat,downloads:renderDownloads,discover:()=>{tab='Chat';repo='';openLibrary()},libraryTab:(_,el)=>{tab=el.dataset.key;repo='';openLibrary()},
+ getPack:(_,el)=>{const [k,id]=el.dataset.key.split('/');getPack(k,id)},
+ confirmPack:()=>{const [k,id]=popup.slice(5).split('/');dismiss();settings.autoOffline=true;setOnline(true);getPack(k,id)},
+ usePack:(_,el)=>{dismiss();const f=PACK_FILES.vision[el.dataset.key][0].file.replace(/\.gguf$/i,'');const m=models.find(x=>x.name===f);if(m){choose(m.path);toast(pretty(m)+' selected')}},installed:()=>{tab='On this PC';openLibrary()},
  group:n=>{group=groups[n];openSettings();panel.scrollTop=0},
  chooseTheme:n=>{settings.theme=['light','dark','system'][n];save();applyStyle();openSettings()},
  theme:()=>{settings.theme=isDark()?'light':'dark';save();applyStyle();if(page==='settings')openSettings()},

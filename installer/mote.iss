@@ -27,13 +27,13 @@ OutputBaseFilename=Mote-Setup-{#AppVersion}-x64
 SetupIconFile=..\ui\mote.ico
 UninstallDisplayIcon={app}\Mote.exe
 UninstallDisplayName=Mote
-Compression=lzma2/ultra64
+Compression=lzma2/max
 SolidCompression=yes
-LZMANumBlockThreads=4
+LZMANumBlockThreads=2
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-LicenseFile=..\LICENSE
+LicenseFile=..\TERMS.md
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -47,6 +47,8 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs crea
 [Dirs]
 Name: "{app}\models"
 Name: "{app}\models\whisper"
+Name: "{app}\models\image"
+Name: "{app}\models\voice"
 
 [Icons]
 Name: "{autoprograms}\Mote"; Filename: "{app}\Mote.exe"

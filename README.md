@@ -1,75 +1,115 @@
+<div align="center">
+
+<img src="docs/logo.png" width="80" alt="Mote logo">
+
 # Mote
 
-A private AI chat app for Windows that runs entirely on your PC. Code, study and write with local models, talk to it with your voice, and never send a word to the internet.
+**A private AI app for Windows that runs entirely on your PC.**
+Chat, study and code with local models, ask about images, talk with your voice, and create pictures and speech, all offline.
 
-- **Offline by default.** Chats, voice and models run on this PC. Mote does not connect to the internet unless you turn off Offline mode to download a model.
-- **Fast.** GPU acceleration through Vulkan works on NVIDIA, AMD and Intel graphics, including laptop iGPUs. N-gram speculative decoding speeds up code edits and repeated text.
-- **Big models on normal PCs.** Layers that do not fit on the GPU stay in RAM automatically, mixture-of-experts models keep their experts in RAM, and models larger than RAM stream from disk.
-- **Long context.** Up to 256K tokens, with an 8-bit or 4-bit KV cache that fits 2-4x more context in the same memory.
-- **Voice input.** Tap the mic (or press Ctrl+M), speak, and the built-in Whisper model transcribes on your PC. Voice commands such as "new chat", "send", "stop" and "try again" work too.
-- **Modes for real work.** General, Code, Study (a patient tutor) and Write, each with its own instructions.
-- **Rich answers.** Full Markdown with nested and task lists, aligned tables, callouts, math rendered by KaTeX ($x^2$ and $$...$$), and code blocks with syntax colors, line numbers, wrap, copy and save to file. Replies stream smoothly at 60 fps. Reasoning models show their thinking in a collapsible block.
-- **Instant first reply.** The model loads when Mote opens or when you start typing, so the answer starts right away.
-- **Your files.** Attach source code or text files up to 1 MB, edit and resend your last message, and export any chat to Markdown.
+[![Download](https://img.shields.io/github/v/release/zamin-naqvi/mote?label=Download&style=for-the-badge&color=7c3aed)](https://github.com/zamin-naqvi/mote/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/zamin-naqvi/mote/total?style=for-the-badge&color=2563eb)](https://github.com/zamin-naqvi/mote/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-16a34a?style=for-the-badge)](LICENSE.md)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=for-the-badge&logo=windows)](#install)
+
+<img src="docs/demo.gif" width="760" alt="Mote streaming a Markdown answer with math, a code block and a table">
+
+</div>
+
+## Why Mote
+
+- **Your data never leaves your PC.** No account, no cloud, no telemetry from Mote. Offline mode is on by default.
+- **Fast on ordinary laptops.** Vulkan GPU acceleration works on Intel, AMD and NVIDIA graphics, with automatic fallback to the CPU.
+- **Runs big models.** Mote fits models across GPU, RAM and disk and retries with safer settings instead of refusing. A 14 GB, 26B-parameter model runs on a laptop with integrated graphics.
+- **More than chat.** Image understanding, voice input, Image studio and Voice studio are built in. No extra installs or Python.
+- **One installer.** About 100 MB with every runtime included, no admin rights needed.
+
+## Screenshots
+
+| Chat with Markdown, math and code | Ask about an image |
+| --- | --- |
+| <img src="docs/screenshots/chat.png" alt="Chat reply with LaTeX math and a code block"> | <img src="docs/screenshots/vision.png" alt="Mote describing an attached image"> |
+| **Image studio: styles, reference images, editing** | **Voice studio: natural speech** |
+| <img src="docs/screenshots/image-studio.png" alt="Image studio with style chips and a generated picture"> | <img src="docs/screenshots/voice-studio.png" alt="Voice studio with a waveform player"> |
+| **Model library with curated picks** | **Light theme** |
+| <img src="docs/screenshots/library.png" alt="Model library showing vision models and how well they run on this PC"> | <img src="docs/screenshots/home-light.png" alt="Home screen in the light theme"> |
+
+## Features
+
+**Chat**
+- Rich Markdown: tables, nested and task lists, callouts, math rendered with KaTeX, and code blocks with syntax colors, line numbers, wrap, copy and save.
+- Smooth 60 fps streaming, and the model preloads while you type so replies start instantly.
+- General, Code, Study (a patient tutor) and Write modes.
+- Attach text and code files, edit and resend your last message, export chats to Markdown, temporary chats that are never saved.
+- Collapsible thinking for reasoning models.
+
+**Vision**
+- Attach, paste or drop images and ask about them. Mote pairs a model with its vision projector (mmproj) automatically.
+
+**Voice**
+- Tap the mic or press Ctrl+M and speak. The built-in Whisper model transcribes on your PC, with voice commands such as "new chat", "send" and "stop".
+
+**Image studio**
+- Text to image with SD-Turbo, Z-Image Turbo, FLUX.1 schnell or Stable Diffusion 1.5.
+- Style presets (photo, cinematic, anime, watercolor, 3D, pixel art and more), seeds, sizes and steps.
+- Start from a reference image to edit or restyle it, with a slider for how much to change.
+
+**Voice studio**
+- Natural text to speech with Kokoro: 24 voices in US and UK English and Chinese, adjustable speed, save as WAV.
+
+**Models**
+- Curated, checksum-verified packs for chat, vision, image and voice, each labelled with how well it will run on your PC.
+- Search all of Hugging Face for GGUF models, or drop in any `.gguf` file.
+- Context windows up to 256K tokens with 8-bit or 4-bit KV cache.
+
+## How Mote compares
+
+<img src="docs/compare.svg" width="760" alt="Feature comparison between Mote, Ollama, LM Studio, Jan and GPT4All">
+
+Comparison is based on each project's public documentation at the time of writing and may be out of date. Open an issue if something changed.
+
+## Speed
+
+<img src="docs/speed.svg" width="760" alt="Measured reply speed in tokens per second on an Intel laptop">
 
 ## Install
 
-Download `Mote-Setup-<version>-x64.exe` from [Releases](https://github.com/zamin-naqvi/mote/releases) and run it. It installs for your user account only, so it does not need admin rights. A portable zip is also available.
+1. Download **`Mote-Setup-<version>-x64.exe`** from [Releases](https://github.com/zamin-naqvi/mote/releases/latest) and run it. A portable zip is there too.
+2. Accept the terms on first launch.
+3. Get a model: open **Model library**, allow downloads for a moment, and pick one. Or drag a `.gguf` file onto the window.
 
-Mote does not include a chat model. Get one of these ways:
+Mote needs Windows 10 or 11 (64-bit) and the Microsoft Edge WebView2 runtime, which Windows already includes.
 
-1. Drag a `.gguf` file onto the window, or use **Model library > Open GGUF**.
-2. Turn off Offline mode (Settings > Privacy) and download one from **Model library**. Turn Offline mode back on afterwards.
+### Which model should I use?
 
-### Which model?
-
-| Your PC | Try |
+| Your PC | Good picks |
 | --- | --- |
-| 8 GB RAM | Qwen3 1.7B or Llama 3.2 3B, Q4_K_M |
-| 16 GB RAM | Qwen3 4B to 8B, Qwen2.5 Coder 7B, Q4_K_M |
-| 32 GB RAM | Qwen3 30B A3B (MoE), gpt-oss 20B, Qwen3 14B |
-| 64 GB+ or a large GPU | Qwen3 235B A22B, Llama 3.3 70B, Q4 or lower |
+| 8 GB RAM | Qwen3 4B Instruct, Llama 3.2 3B (Q4_K_M) |
+| 16 GB RAM | Qwen3 8B, Qwen3-VL 4B for images, Dolphin 3 8B |
+| 32 GB RAM | Qwen3 30B A3B (a fast mixture-of-experts model), Gemma 3 12B |
+| 64 GB+ or a big GPU | 70B models, or larger MoE models at Q4 |
 
-Q4_K_M is a good balance of size and quality. Mixture-of-experts models (names with A3B, A22B and similar) run much faster than their size suggests because only part of the model runs for each token.
+Models with "A3B", "A22B" and similar in the name are mixture-of-experts models. They run much faster than their size suggests.
 
-## Voice
+## Privacy and responsibility
 
-The installer includes the multilingual Whisper base model (57 MB). For better accuracy, put a larger whisper.cpp model such as `ggml-small-q5_1.bin` or `ggml-large-v3-turbo-q5_0.bin` in `models\whisper` beside `Mote.exe`, then choose it in Settings > Voice.
-
-| Say | Does |
-| --- | --- |
-| new chat | Starts a new chat |
-| send | Sends the message |
-| stop | Stops the reply |
-| clear | Clears the message box |
-| try again | Regenerates the last reply |
-| copy that | Copies the last reply |
-| dark mode / light mode | Switches theme |
-| open settings / open models | Opens that page |
-
-Anything else is typed into the message box. Turn on **Send after speaking** to send it right away.
-
-## Privacy
-
-- The model server (llama.cpp) listens only on `127.0.0.1` with a random key, runs with `--offline`, and is closed with the app.
-- Voice is recorded into memory, transcribed by whisper.cpp, and the temporary audio file is deleted right away.
-- The interface is local HTML with a strict Content Security Policy that blocks all network requests, and its web traffic goes to a dead local proxy.
-- Chats are stored in `%LOCALAPPDATA%\Mote`. Temporary chats are never saved.
-- Everything works with the network cable unplugged or Wi-Fi off.
-
-Mote draws its window with Microsoft Edge WebView2, which is part of Windows. The WebView2 runtime can send Microsoft its own diagnostic data, according to your Windows privacy settings (Settings > Privacy & security > Diagnostics & feedback). Mote's chats, files and voice are never part of that.
+Mote runs models on your computer and the developers never receive your data. Models are made and published by third parties; you choose what to download and you are responsible for how you use Mote and its output. Read the [Privacy policy](PRIVACY.md), [Terms of use](TERMS.md) and [Third-party notices](THIRD_PARTY_NOTICES.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## Build from source
 
 Requires Rust (stable, MSVC) on Windows 10 or 11.
 
 ```powershell
-.\setup.ps1            # verified llama.cpp + whisper.cpp runtimes, Whisper model, a small starter model, release build
+.\setup.ps1            # verified runtimes, Whisper model, a small starter model, release build
 .\Mote\Mote.exe
-cargo test --release -- --include-ignored   # includes end-to-end chat and voice tests
+cargo test --release   # unit tests; add -- --ignored for end-to-end tests that need models
 .\release.ps1          # installer and portable zip in .\dist (needs Inno Setup 6)
 ```
 
+## Star history
+
+[![Star history chart](https://api.star-history.com/svg?repos=zamin-naqvi/mote&type=Date)](https://star-history.com/#zamin-naqvi/mote&Date)
+
 ## Credits
 
-Mote is built on [llama.cpp](https://github.com/ggml-org/llama.cpp), [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [KaTeX](https://katex.org) (all MIT) and OpenAI Whisper weights (MIT). Mote itself is MIT licensed.
+Built on [llama.cpp](https://github.com/ggml-org/llama.cpp), [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and [KaTeX](https://katex.org). Full list in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Mote is MIT licensed.

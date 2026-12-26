@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an idea for Mote.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: Describe the task or problem, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How should Mote help? Mockups and examples are welcome.
+  - type: checkboxes
+    id: local
+    attributes:
+      label: Offline first
+      options:
+        - label: This works without sending my data to an online service.

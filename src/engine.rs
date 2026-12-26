@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -40,11 +40,9 @@ pub struct Config {
     #[serde(default)]
     pub think: bool,
 }
-#[derive(Deserialize, Serialize)]
-pub struct Message {
-    pub role: String,
-    pub content: String,
-}
+/// OpenAI chat messages, passed through as JSON: content can be text or an array
+/// with images, and assistant/tool turns carry tool calls.
+pub type Message = Value;
 #[derive(Deserialize)]
 pub struct Request {
     pub config: Config,
@@ -72,7 +70,17 @@ struct Server {
     child: Child,
     config: Config,
     endpoint: Endpoint,
+    /// How this process was started after automatic fallbacks.
+    plan: Plan,
+    /// Last lines llama.cpp wrote to stderr, used to explain load failures.
+    log: Arc<Mutex<std::collections::VecDeque<String>>>,
     _job: OwnedHandle,
+}
+#[derive(Clone, Copy)]
+struct Plan {
+    cpu: bool,
+    context: u32,
+    plain: bool,
 }
 impl Drop for Server {
     fn drop(&mut self) {
@@ -104,6 +112,10 @@ fn create_job() -> std::io::Result<OwnedHandle> {
     }
 }
 fn spawn(dir: &Path, config: Config) -> Result<Server, String> {
+    let plan = Plan { cpu: !config.gpu, context: config.context, plain: false };
+    spawn_with(dir, config, plan)
+}
+fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> {
     let bin = dir.join("runtime/llama-server.exe");
     if !bin.is_file() {
         return Err("Runtime missing. Keep the runtime folder beside Mote.exe.".into());
@@ -111,8 +123,12 @@ fn spawn(dir: &Path, config: Config) -> Result<Server, String> {
     if !config.model.is_file() {
         return Err("Model file missing. Open the model library and select a GGUF file.".into());
     }
-    if crate::gguf::inspect(&config.model).is_some_and(|header| header.adapter) {
-        return Err(crate::gguf::ADAPTER_NOTICE.into());
+    match crate::gguf::inspect(&config.model) {
+        Some(h) if h.adapter => return Err(crate::gguf::ADAPTER_NOTICE.into()),
+        Some(h) if h.projector => {
+            return Err("This file is a vision projector (mmproj), not a chat model. Pick the matching chat model; Mote attaches the projector automatically.".into())
+        }
+        _ => {}
     }
     let port = TcpListener::bind("127.0.0.1:0")
         .and_then(|s| s.local_addr())
@@ -131,13 +147,16 @@ fn spawn(dir: &Path, config: Config) -> Result<Server, String> {
             command.env_remove(k);
         }
     }
-    if config.kv != "f16" {
+    if config.kv != "f16" && !plan.plain {
         command.args(["-ctk", &config.kv, "-ctv", &config.kv, "-fa", "on"]);
     }
-    if !config.gpu {
+    if plan.cpu {
         command.args(["-dev", "none"]);
     }
-    if config.spec {
+    if let Some(projector) = crate::gguf::projector_for(&config.model) {
+        command.arg("--mmproj").arg(projector);
+    } else if config.spec && !plan.plain {
+        // Speculative decoding is not supported together with a vision projector.
         command.args(["--spec-type", "ngram-mod"]);
     }
     let batch_threads = std::thread::available_parallelism()
@@ -159,32 +178,32 @@ fn spawn(dir: &Path, config: Config) -> Result<Server, String> {
             "--no-slots",
             "--no-agent",
             "--no-context-shift",
-            "--log-disable",
             "-np",
             "1",
             "-cram",
             "0",
             "-b",
-            "2048",
+            if plan.plain { "512" } else { "2048" },
             "-ub",
-            "512",
-            "--cache-reuse",
-            "256",
+            if plan.plain { "256" } else { "512" },
             "--reasoning",
             if config.think { "auto" } else { "off" },
             "--reasoning-format",
             "deepseek",
             "-c",
-            &config.context.to_string(),
+            &plan.context.to_string(),
             "-t",
             &config.threads.to_string(),
             "-tb",
             &batch_threads.to_string(),
         ])
+        .args(if plan.plain { vec!["-fa", "off"] } else { vec!["--cache-reuse", "256"] })
+        // Some templates always think; a zero budget makes "Thinking off" really skip it.
+        .args(if config.think { vec![] } else { vec!["--reasoning-budget", "0"] })
         .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Could not launch llama.cpp. {e}"))?;
     if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
@@ -193,6 +212,19 @@ fn spawn(dir: &Path, config: Config) -> Result<Server, String> {
         let _ = child.wait();
         return Err(format!("Could not supervise llama.cpp. {error}"));
     }
+    let log = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    if let Some(err) = child.stderr.take() {
+        let log = log.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                let mut l = log.lock().unwrap();
+                if l.len() >= 80 {
+                    l.pop_front();
+                }
+                l.push_back(line);
+            }
+        });
+    }
     Ok(Server {
         child,
         config,
@@ -200,6 +232,8 @@ fn spawn(dir: &Path, config: Config) -> Result<Server, String> {
             url: format!("http://127.0.0.1:{port}"),
             key,
         },
+        plan,
+        log,
         _job: job,
     })
 }
@@ -264,21 +298,72 @@ impl Engine {
         let endpoint = slot.as_ref().unwrap().endpoint.clone();
         drop(slot);
         let engine = self.clone();
-        thread::spawn(move || match engine.wait_ready(&local_agent(), &endpoint) {
-            Ok(()) => emit(json!({"type":"preloaded"})),
+        let dir = dir.to_owned();
+        thread::spawn(move || match engine.wait_ready(&dir, &local_agent(), endpoint, &emit) {
+            Ok((_, context)) => emit(json!({"type":"preloaded","context":context})),
             Err(error) => emit(json!({"type":"preloadError","error":error})),
         });
         Ok(())
     }
-    fn wait_ready(&self, agent: &ureq::Agent, endpoint: &Endpoint) -> Result<(), String> {
-        let auth = format!("Bearer {}", endpoint.key);
-        let start = Instant::now();
+    /// Wait until the server answers. If it dies while loading, retry on the CPU
+    /// (GPU out of memory) or with a smaller context (RAM), else explain the failure.
+    /// Returns the live endpoint and the context size actually in use.
+    fn wait_ready(
+        &self,
+        dir: &Path,
+        agent: &ureq::Agent,
+        mut endpoint: Endpoint,
+        emit: &impl Fn(Value),
+    ) -> Result<(Endpoint, u32), String> {
+        let mut start = Instant::now();
         loop {
-            if !self.alive(endpoint) {
-                return Err(
-                    "Model stopped. Check that the GGUF is compatible and fits in available RAM."
-                        .into(),
-                );
+            let auth = format!("Bearer {}", endpoint.key);
+            if !self.alive(&endpoint) {
+                let mut slot = self.0.lock().unwrap();
+                // Preload and a chat can wait on the same server. If the other one already
+                // restarted it with a fallback plan, follow the new server instead of failing.
+                if let Some(s) = slot.as_mut() {
+                    if s.endpoint.key != endpoint.key && matches!(s.child.try_wait(), Ok(None)) {
+                        endpoint = s.endpoint.clone();
+                        start = Instant::now();
+                        continue;
+                    }
+                }
+                let Some(server) = slot.as_ref().filter(|s| s.endpoint.key == endpoint.key) else {
+                    return Err("The model was unloaded. Send your message again.".into());
+                };
+                // Give the log reader a moment to collect the last lines.
+                thread::sleep(Duration::from_millis(150));
+                let log: Vec<String> = server.log.lock().unwrap().iter().cloned().collect();
+                let (config, mut plan) = (server.config.clone(), server.plan);
+                let failure = diagnose(&log);
+                match failure {
+                    Failure::GpuMemory if !plan.cpu => {
+                        plan.cpu = true;
+                        emit(json!({"type":"fallback","cpu":true,"model":config.model,"text":"Not enough GPU memory for this model, so it runs on the CPU."}));
+                    }
+                    Failure::GpuMemory | Failure::Memory if plan.context > 4096 => {
+                        let smaller = (plan.context / 4).max(4096);
+                        emit(json!({"type":"fallback","text":format!("Not enough memory for a {}K context, so Mote uses {}K.", plan.context / 1024, smaller / 1024)}));
+                        plan.context = smaller;
+                    }
+                    // Last resort: plain settings that every model supports (no KV compression,
+                    // no speculative decoding, no flash attention, small batches, CPU).
+                    Failure::GpuMemory | Failure::Memory | Failure::Other(_) if !plan.plain => {
+                        plan.plain = true;
+                        plan.cpu = true;
+                        plan.context = plan.context.min(8192);
+                        emit(json!({"type":"fallback","text":"Retrying with the safest settings. It may be slower."}));
+                    }
+                    other => {
+                        slot.take();
+                        return Err(other.message());
+                    }
+                }
+                *slot = Some(spawn_with(dir, config, plan)?);
+                endpoint = slot.as_ref().unwrap().endpoint.clone();
+                start = Instant::now();
+                continue;
             }
             // Large models streamed from disk can take a while on the first load.
             if start.elapsed() > Duration::from_secs(600) {
@@ -290,7 +375,14 @@ impl Engine {
                 .call()
                 .is_ok_and(|r| r.status() == 200)
             {
-                return Ok(());
+                let context = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .filter(|s| s.endpoint.key == endpoint.key)
+                    .map_or(u32::MAX, |s| s.plan.context);
+                return Ok((endpoint, context));
             }
             thread::sleep(Duration::from_millis(60));
         }
@@ -323,7 +415,8 @@ impl Engine {
         }
         let endpoint = slot.as_ref().unwrap().endpoint.clone();
         let engine = self.clone();
-        thread::spawn(move || match engine.generate(endpoint, request, &emit) {
+        let dir = dir.to_owned();
+        thread::spawn(move || match engine.generate(&dir, endpoint, request, &emit) {
             Ok(()) => emit(json!({"type":"done"})),
             Err(error) => emit(json!({"type":"error","error":error})),
         });
@@ -332,14 +425,16 @@ impl Engine {
 
     fn generate(
         &self,
+        dir: &Path,
         endpoint: Endpoint,
         mut request: Request,
         emit: &impl Fn(Value),
     ) -> Result<(), String> {
         let agent = local_agent();
+        let (endpoint, context) = self.wait_ready(dir, &agent, endpoint, emit)?;
+        request.config.context = request.config.context.min(context);
         let auth = format!("Bearer {}", endpoint.key);
-        self.wait_ready(&agent, &endpoint)?;
-        emit(json!({"type":"ready"}));
+        emit(json!({"type":"ready","context":request.config.context}));
         loop {
             let template = json!({"messages":request.messages,"add_generation_prompt":true});
             let query = |route: &str, body: Value| -> Option<Value> {
@@ -354,7 +449,9 @@ impl Engine {
                 }
                 serde_json::from_reader(res.body_mut().as_reader()).ok()
             };
-            let count=query("apply-template",template)
+            // Images change the prompt size, so only pre-count text chats.
+            let plain = request.messages.iter().all(|m| m["content"].is_string());
+            let count=if !plain { None } else { query("apply-template",template) }
                 .and_then(|v|query("tokenize",json!({"content":v["prompt"].as_str()?,"add_special":true,"parse_special":true})))
                 .and_then(|v|Some(v["tokens"].as_array()?.len() as u32));
             let mut limit = request.limit;
@@ -406,6 +503,53 @@ impl Engine {
         }
     }
 }
+enum Failure {
+    GpuMemory,
+    Memory,
+    Other(String),
+}
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Failure::GpuMemory | Failure::Memory => {
+                "Not enough memory to load this model, even with a 4K context. Close other apps or pick a smaller quantization (for example Q4_K_M or IQ3).".into()
+            }
+            Failure::Other(m) => m,
+        }
+    }
+}
+/// Turn llama.cpp's load log into a cause the user can act on.
+fn diagnose(log: &[String]) -> Failure {
+    let all = log.join("\n");
+    let low = all.to_lowercase();
+    if low.contains("outofdevicememory") || low.contains("out of device memory") || low.contains("failed to allocate vulkan") || low.contains("cudamalloc") {
+        return Failure::GpuMemory;
+    }
+    if low.contains("failed to allocate") || low.contains("unable to allocate") || low.contains("bad_alloc") || low.contains("not enough memory") || low.contains("failed to create context") && low.contains("alloc") {
+        return Failure::Memory;
+    }
+    if let Some(line) = log.iter().find(|l| l.contains("unknown model architecture")) {
+        let arch = line.rsplit('\'').nth(1).unwrap_or("this one");
+        return Failure::Other(format!("This model's architecture ({arch}) isn't supported by the llama.cpp version bundled with Mote yet."));
+    }
+    if low.contains("invalid magic") || low.contains("tensor data is not within") || low.contains("failed to read") || low.contains("corrupted") {
+        return Failure::Other("The GGUF file looks damaged or incomplete. Download it again.".into());
+    }
+    if low.contains("mismatch between text model") {
+        return Failure::Other("The vision projector (mmproj) belongs to a different model. Use the mmproj file published with this model.".into());
+    }
+    // The first error is the cause; later lines only repeat that loading failed.
+    let generic = ["exiting due to", "failed to create context", "failed to create_context", "load_model: failed", "common_init"];
+    let first = log.iter().find(|l| (l.contains(" E ") || l.to_lowercase().contains("error")) && !generic.iter().any(|g| l.contains(g)));
+    match first.or_else(|| log.iter().rev().find(|l| l.contains(" E "))) {
+        Some(line) => {
+            let clean: String = line.split('\u{1b}').enumerate().map(|(i, part)| if i == 0 { part } else { part.split_once('m').map_or("", |(_, r)| r) }).collect();
+            let msg = clean.rsplit_once(": ").map_or(clean.as_str(), |(_, m)| m).trim().trim_start_matches("error").trim_start_matches(':').trim().to_owned();
+            Failure::Other(format!("llama.cpp could not load the model: {msg}"))
+        }
+        None => Failure::Other("Model stopped while loading. Check that the GGUF is a complete chat model.".into()),
+    }
+}
 fn valid_config(config: &Config) -> bool {
     (512..=262144).contains(&config.context)
         && (1..=128).contains(&config.threads)
@@ -423,12 +567,12 @@ fn local_agent() -> ureq::Agent {
         .into()
 }
 fn trim_turn(messages: &mut Vec<Message>) -> bool {
-    let first = usize::from(messages.first().is_some_and(|m| m.role == "system"));
+    let first = usize::from(messages.first().is_some_and(|m| m["role"] == "system"));
     if let Some(next) = messages
         .iter()
         .enumerate()
         .skip(first + 1)
-        .find(|(_, m)| m.role == "user")
+        .find(|(_, m)| m["role"] == "user")
         .map(|(i, _)| i)
     {
         messages.drain(first..next);
@@ -505,6 +649,76 @@ mod tests {
         assert_eq!(result.err().as_deref(), Some(crate::gguf::ADAPTER_NOTICE));
     }
     #[test]
+    fn explains_failures() {
+        let log = |s: &str| s.lines().map(str::to_owned).collect::<Vec<_>>();
+        assert!(matches!(diagnose(&log("ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory")), Failure::GpuMemory));
+        assert!(matches!(diagnose(&log("llama_model_load: error loading model: unknown model architecture: 'foo'")), Failure::Other(m) if m.contains("foo")));
+        let m = diagnose(&log("0.1 E srv load_model: bad tensor shape\n0.2 E srv  server_run_i: exiting due to model loading error\u{1b}[0m"));
+        assert!(matches!(m, Failure::Other(m) if m.ends_with("bad tensor shape")));
+    }
+    #[test]
+    #[ignore = "set MOTE_TEST_BIG to a GGUF that does not fit on the GPU"]
+    fn big_model_falls_back() {
+        let dir = std::env::current_dir().unwrap().join("Mote");
+        let engine = Engine::default();
+        let request = Request {
+            config: Config { model: PathBuf::from(std::env::var_os("MOTE_TEST_BIG").unwrap()), context: 131072, threads: 4, kv: "q8_0".into(), gpu: true, spec: true, think: false },
+            messages: vec![json!({"role":"user","content":"What is the capital of France? One word."})],
+            temperature: 0., top_p: 0.95, min_p: 0.05, repeat_penalty: 1.0, limit: 400,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        engine.start(&dir, request, move |v| tx.send(v).unwrap()).unwrap();
+        let mut text = String::new();
+        loop {
+            let v = rx.recv_timeout(Duration::from_secs(900)).unwrap();
+            if v["type"] != "token" && v["type"] != "thought" && v["type"] != "speed" && v["type"] != "usage" { println!("{v}") }
+            match v["type"].as_str().unwrap() {
+                "error" => panic!("{v}"),
+                "done" => break,
+                "token" => text.push_str(v["text"].as_str().unwrap()),
+                _ => (),
+            }
+        }
+        println!("reply: {text}");
+        assert!(text.contains("Paris"));
+    }
+    #[test]
+    #[ignore = "set MOTE_TEST_VISION to a vision GGUF with its mmproj beside it"]
+    fn vision_sees_image() {
+        use base64::Engine as _;
+        // A 256x256 image: left half red, right half blue.
+        let mut px = vec![0u8; 256 * 256 * 3];
+        for (i, p) in px.chunks_mut(3).enumerate() {
+            p.copy_from_slice(if i % 256 < 128 { &[220, 30, 30] } else { &[30, 60, 220] });
+        }
+        let mut jpg = vec![];
+        jpeg_encoder::Encoder::new(&mut jpg, 90).encode(&px, 256, 256, jpeg_encoder::ColorType::Rgb).unwrap();
+        let url = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpg));
+        let dir = std::env::current_dir().unwrap().join("Mote");
+        let engine = Engine::default();
+        let request = Request {
+            config: Config { model: PathBuf::from(std::env::var_os("MOTE_TEST_VISION").unwrap()), context: 8192, threads: 4, kv: "q8_0".into(), gpu: true, spec: true, think: false },
+            messages: vec![json!({"role":"user","content":[{"type":"text","text":"Which two colors does this image show? Answer with just the two color names."},{"type":"image_url","image_url":{"url":url}}]})],
+            temperature: 0., top_p: 0.95, min_p: 0.05, repeat_penalty: 1.0, limit: 40,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        engine.start(&dir, request, move |v| tx.send(v).unwrap()).unwrap();
+        let mut text = String::new();
+        loop {
+            let v = rx.recv_timeout(Duration::from_secs(600)).unwrap();
+            match v["type"].as_str().unwrap() {
+                "error" => panic!("{v}"),
+                "done" => break,
+                "token" => text.push_str(v["text"].as_str().unwrap()),
+                "fallback" | "ready" => println!("{v}"),
+                _ => (),
+            }
+        }
+        println!("reply: {text}");
+        let low = text.to_lowercase();
+        assert!(low.contains("red") && low.contains("blue"));
+    }
+    #[test]
     fn parses_devices() {
         let d = parse_device("  Vulkan0: Intel(R) Iris(R) Xe Graphics (16237 MiB, 15469 MiB free)").unwrap();
         assert_eq!(d["name"], "Intel(R) Iris(R) Xe Graphics");
@@ -526,15 +740,12 @@ mod tests {
     fn keeps_system_and_last_turn() {
         let mut msgs: Vec<_> = ["system", "user", "assistant", "user"]
             .iter()
-            .map(|r| Message {
-                role: r.to_string(),
-                content: String::new(),
-            })
+            .map(|r| json!({"role":r,"content":""}))
             .collect();
         assert!(trim_turn(&mut msgs));
         assert!(!trim_turn(&mut msgs));
         assert_eq!(msgs.len(), 2);
-        assert_eq!(msgs[0].role, "system");
+        assert_eq!(msgs[0]["role"], "system");
     }
     #[test]
     #[ignore = "requires the offline bundle"]
@@ -553,14 +764,8 @@ mod tests {
                     think: false,
                 },
                 messages: vec![
-                    Message {
-                        role: "system".into(),
-                        content: "You are a helpful assistant. Give clear, concise answers.".into(),
-                    },
-                    Message {
-                        role: "user".into(),
-                        content: "What is 2 + 2?".into(),
-                    },
+                    json!({"role":"system","content":"You are a helpful assistant. Give clear, concise answers."}),
+                    json!({"role":"user","content":"What is 2 + 2?"}),
                 ],
                 temperature: 0.,
                 top_p: 0.95,
