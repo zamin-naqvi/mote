@@ -12,6 +12,8 @@ Chat, study and code with local models, ask about images, talk with your voice, 
 [![License: MIT](https://img.shields.io/badge/license-MIT-16a34a?style=for-the-badge)](LICENSE.md)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=for-the-badge&logo=windows)](#install)
 
+**[Privacy policy](PRIVACY.md)** · **[Terms of use](TERMS.md)** · **[Security](SECURITY.md)** · **[Third-party notices](THIRD_PARTY_NOTICES.md)** · **[Contributing](CONTRIBUTING.md)**
+
 <img src="docs/demo.gif" width="760" alt="Mote streaming a Markdown answer with math, a code block and a table">
 
 </div>
@@ -100,10 +102,10 @@ Mote runs models on your computer and the developers never receive your data. Mo
 Requires Rust (stable, MSVC) on Windows 10 or 11.
 
 ```powershell
-.\setup.ps1            # verified runtimes, Whisper model, a small starter model, release build
+.\scripts\setup.ps1    # verified runtimes, Whisper model, a small starter model, release build
 .\Mote\Mote.exe
 cargo test --release   # unit tests; add -- --ignored for end-to-end tests that need models
-.\release.ps1          # installer and portable zip in .\dist (needs Inno Setup 6)
+.\scripts\release.ps1  # installer and portable zip in .\dist (needs Inno Setup 6)
 ```
 
 ## Star history

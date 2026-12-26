@@ -3,7 +3,7 @@
   #define AppVersion "0.0.0"
 #endif
 #ifndef Stage
-  #define Stage "..\dist\stage"
+  #define Stage "..\..\dist\stage"
 #endif
 
 [Setup]
@@ -22,9 +22,9 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-OutputDir=..\dist
+OutputDir=..\..\dist
 OutputBaseFilename=Mote-Setup-{#AppVersion}-x64
-SetupIconFile=..\ui\mote.ico
+SetupIconFile=..\..\ui\mote.ico
 UninstallDisplayIcon={app}\Mote.exe
 UninstallDisplayName=Mote
 Compression=lzma2/max
@@ -33,7 +33,7 @@ LZMANumBlockThreads=2
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-LicenseFile=..\TERMS.md
+LicenseFile=..\..\TERMS.md
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

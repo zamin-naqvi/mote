@@ -11,7 +11,7 @@ function Invoke-Native([string]$exe) {
     try { & $exe @args } finally { $ErrorActionPreference = $saved }
     if ($LASTEXITCODE -ne 0) { throw "$exe $args failed with exit code $LASTEXITCODE" }
 }
-Set-Location $PSScriptRoot
+Set-Location (Split-Path $PSScriptRoot)
 New-Item -ItemType Directory -Force -Path downloads, Mote/models/whisper, Mote/runtime/whisper | Out-Null
 
 function Get-VerifiedFile($url, $target, $sha) {

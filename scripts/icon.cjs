@@ -22,5 +22,5 @@ for(let y=0;y<n;y++) for(let x=0;x<n;x++){
   let pixel=Buffer.from([value/count,value/count,value/count,Math.round(count*255/16)]);
   pixel.copy(rgba,(y*n+x)*4);pixel.copy(ico,62+((n-y-1)*n+x)*4);
 }
-fs.writeFileSync(__dirname+'/mote.ico',ico);
-fs.writeFileSync(__dirname+'/mote.rgba',rgba);
+fs.writeFileSync(__dirname+'/../ui/mote.ico',ico);
+fs.writeFileSync(__dirname+'/../ui/mote.rgba',rgba);

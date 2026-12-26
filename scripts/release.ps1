@@ -10,10 +10,10 @@ function Invoke-Native([string]$exe) {
     try { & $exe @args } finally { $ErrorActionPreference = $saved }
     if ($LASTEXITCODE -ne 0) { throw "$exe $args failed with exit code $LASTEXITCODE" }
 }
-Set-Location $PSScriptRoot
+Set-Location (Split-Path $PSScriptRoot)
 $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 
-& .\setup.ps1 -NoModel
+& "$PSScriptRoot\setup.ps1" -NoModel
 Invoke-Native cargo test --release --locked
 
 $stage = 'dist/stage'
@@ -26,7 +26,7 @@ Set-Content "$stage/models/README.txt" "Put GGUF chat models here, or download t
 
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (!$iscc) { throw 'Inno Setup 6 not found. Install it with: winget install JRSoftware.InnoSetup' }
-Invoke-Native $iscc /Q "/DAppVersion=$version" "/DStage=$PWD\dist\stage" installer\mote.iss
+Invoke-Native $iscc /Q "/DAppVersion=$version" "/DStage=$PWD\dist\stage" scripts\installer\mote.iss
 
 $setup = "dist/Mote-Setup-$version-x64.exe"
 $portable = "dist/Mote-$version-portable-x64.zip"
@@ -36,7 +36,7 @@ Get-Item $setup, $portable | ForEach-Object { '{0}  {1:N1} MB  {2}' -f $_.Name, 
 
 if ($Publish) {
     $tag = "v$version"
-    $notes = Get-Content -Raw "installer/notes.md" -ErrorAction SilentlyContinue
+    $notes = Get-Content -Raw "scripts/installer/notes.md" -ErrorAction SilentlyContinue
     if (!$notes) { $notes = "Mote $version" }
     Set-Content dist/notes.md $notes
     Invoke-Native gh release create $tag $setup $portable --title "Mote $version" --notes-file dist/notes.md
