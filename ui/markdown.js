@@ -56,7 +56,13 @@ function codeBlock(code,info,closed=true){
   '<button class="code-save" title="Save to a file">'+icon('download')+'</button>'+
   '<button class="copy-code" title="Copy code">'+icon('copy')+'<b>Copy</b></button></span></div><pre>'+body+'</pre></div>';
 }
+let katexState='';
+function katexReady(){katexState='ready';mdCache.clear();if(current&&!busy)renderThread();else if(working)live.stable='';if(popup==='legal'||page)chromeUI()}
 function tex(src,display){
+ if(typeof katex==='undefined'){
+  if(!katexState){katexState='loading';send('katex')}
+  return '<code class="tex-wait'+(display?' block':'')+'">'+esc(src)+'</code>';
+ }
  try{return katex.renderToString(src,{displayMode:display,throwOnError:false,strict:'ignore',trust:false,output:'html'})}
  catch{return '<code>'+esc(src)+'</code>'}
 }

@@ -4,13 +4,14 @@
 
 # Mote
 
-**A private AI app for Windows that runs entirely on your PC.**
+**A private AI app for Windows and Linux that runs entirely on your PC.**
 Chat, study and code with local models, ask about images, talk with your voice, and create pictures and speech, all offline.
 
 [![Download](https://img.shields.io/github/v/release/zamin-naqvi/mote?label=Download&style=for-the-badge&color=7c3aed)](https://github.com/zamin-naqvi/mote/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/zamin-naqvi/mote/total?style=for-the-badge&color=2563eb)](https://github.com/zamin-naqvi/mote/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-16a34a?style=for-the-badge)](LICENSE.md)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=for-the-badge&logo=windows)](#install)
+[![Linux x64](https://img.shields.io/badge/Linux-x64-f59e0b?style=for-the-badge&logo=linux&logoColor=white)](#linux)
 
 **[Privacy policy](PRIVACY.md)** · **[Terms of use](TERMS.md)** · **[Security](SECURITY.md)** · **[Third-party notices](THIRD_PARTY_NOTICES.md)** · **[Contributing](CONTRIBUTING.md)**
 
@@ -82,6 +83,17 @@ Comparison is based on each project's public documentation at the time of writin
 
 Mote needs Windows 10 or 11 (64-bit) and the Microsoft Edge WebView2 runtime, which Windows already includes.
 
+### Linux
+
+1. Download **`Mote-<version>-linux-x64.tar.gz`** from [Releases](https://github.com/zamin-naqvi/mote/releases/latest).
+2. Unpack it and run `./install.sh` inside the `Mote` folder to add Mote to your app menu, or start `./mote` directly.
+
+\\\ash
+tar -xzf Mote-*-linux-x64.tar.gz && cd Mote && ./install.sh
+\\\
+
+It needs WebKitGTK 4.1 and GTK 3, which most desktops already have (Ubuntu 24.04+, Debian 13, Fedora 40+). If Mote does not start, install them, for example `sudo apt install libwebkit2gtk-4.1-0`. GPU acceleration uses Vulkan and falls back to the CPU. Chats and settings live in `~/.local/share/mote`.
+
 ### Which model should I use?
 
 | Your PC | Good picks |
@@ -101,12 +113,13 @@ Mote runs models on your computer and the developers never receive your data. Mo
 
 Requires Rust (stable, MSVC) on Windows 10 or 11.
 
-```powershell
+``powershell
 .\scripts\setup.ps1    # verified runtimes, Whisper model, a small starter model, release build
 .\Mote\Mote.exe
 cargo test --release   # unit tests; add -- --ignored for end-to-end tests that need models
-.\scripts\release.ps1  # installer and portable zip in .\dist (needs Inno Setup 6)
-```
+.\scripts\release.ps1  # Windows installer and portable zip in .\dist (needs Inno Setup 6)
+bash scripts/build-linux.sh   # Linux tarball, on Ubuntu 24.04 or WSL
+``
 
 ## Star history
 

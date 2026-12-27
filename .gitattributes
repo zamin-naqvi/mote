@@ -1,3 +1,6 @@
 * text=auto
 *.ico binary
 *.rgba binary
+
+*.sh text eol=lf
+

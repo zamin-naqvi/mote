@@ -212,6 +212,23 @@
 @keyframes menu-in{from{opacity:0;scale:.97;translate:0 -4px}}
 @keyframes menu-out{to{opacity:0;scale:.98}}
 .dark .menu{box-shadow:0 16px 44px -12px #000a,0 0 0 1px #ffffff08}
+.menu{display:flex;flex-direction:column;padding:0;overflow:hidden}
+.menu-list{flex:1;min-height:0;overflow:auto;padding:5px;overscroll-behavior:contain}
+.menu-search{display:flex;align-items:center;gap:9px;padding:9px 12px;border-bottom:1px solid var(--line);flex-shrink:0}
+.menu-search svg{width:15px;height:15px;color:var(--muted);flex-shrink:0}
+.menu-search input{flex:1;min-width:0;border:0;outline:none;background:none;font-size:13px;color:var(--ink)}
+.menu-search input::placeholder{color:var(--muted)}
+.menu-foot{display:flex;gap:4px;padding:5px;border-top:1px solid var(--line);background:var(--entry);flex-shrink:0}
+.menu-foot .menu-item{flex:1;padding:6px 8px;justify-content:center}
+.menu-foot .menu-icon{width:22px;height:22px;background:none}
+.menu-foot .menu-text b{font-size:12.3px}
+.menu-empty{padding:16px;text-align:center;font-size:12.5px;color:var(--muted)}
+.menu-item[hidden],.menu-section[hidden],.menu-sep[hidden]{display:none}
+.menu-badge.live{color:#16a34a;background:#16a34a18}
+.menu-badge.raw{color:#d97706;background:#d977061a}
+.dark .menu-badge.live{color:#4ade80;background:#22c55e22}
+.dark .menu-badge.raw{color:#fbbf24;background:#f59e0b22}
+.menu-badge+.menu-badge{margin-left:-4px}
 .menu-section{padding:7px 10px 4px;font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.2px}
 .menu-sep{height:1px;background:var(--line);margin:5px 4px}
 .menu-item{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border-radius:9px;text-align:left;white-space:normal;color:var(--ink)}
@@ -387,3 +404,6 @@ input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px #9d63
 .linkish{color:#7c3aed;font-size:inherit;padding:0;text-decoration:underline;text-underline-offset:3px}
 .dark .linkish{color:#c4a3ff}
 .linkish:hover{background:none}
+
+.tex-wait{font-family:'Cascadia Code',Consolas,monospace;opacity:.7}
+.tex-wait.block{display:block;padding:8px 0}

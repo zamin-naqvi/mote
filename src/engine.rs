@@ -1,19 +1,15 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
+use crate::sys;
 use std::{
     io::{BufRead, BufReader},
     net::TcpListener,
-    os::windows::{
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::CommandExt,
-    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::System::JobObjects::*;
 
 fn yes() -> bool {
     true
@@ -74,7 +70,7 @@ struct Server {
     plan: Plan,
     /// Last lines llama.cpp wrote to stderr, used to explain load failures.
     log: Arc<Mutex<std::collections::VecDeque<String>>>,
-    _job: OwnedHandle,
+    _job: sys::Job,
 }
 #[derive(Clone, Copy)]
 struct Plan {
@@ -89,36 +85,14 @@ impl Drop for Server {
     }
 }
 
-// A private job also reclaims the server after an unexpected desktop app exit.
-fn create_job() -> std::io::Result<OwnedHandle> {
-    unsafe {
-        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if raw.is_null() {
-            return Err(std::io::Error::last_os_error());
-        }
-        let handle = OwnedHandle::from_raw_handle(raw);
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if SetInformationJobObject(
-            raw,
-            JobObjectExtendedLimitInformation,
-            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            size_of_val(&info) as u32,
-        ) == 0
-        {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(handle)
-    }
-}
 fn spawn(dir: &Path, config: Config) -> Result<Server, String> {
     let plan = Plan { cpu: !config.gpu, context: config.context, plain: false };
     spawn_with(dir, config, plan)
 }
 fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> {
-    let bin = dir.join("runtime/llama-server.exe");
+    let bin = sys::exe(&dir.join("runtime"), "llama-server");
     if !bin.is_file() {
-        return Err("Runtime missing. Keep the runtime folder beside Mote.exe.".into());
+        return Err("Runtime missing. Keep the runtime folder beside the Mote app.".into());
     }
     if !config.model.is_file() {
         return Err("Model file missing. Open the model library and select a GGUF file.".into());
@@ -137,8 +111,9 @@ fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> 
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     let key = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let job = create_job().map_err(|e| e.to_string())?;
+    let job = sys::Job::new().map_err(|e| e.to_string())?;
     let mut command = Command::new(&bin);
+    sys::background(&mut command, &bin);
     for (k, _) in std::env::vars_os() {
         if k.to_string_lossy()
             .to_ascii_uppercase()
@@ -147,9 +122,18 @@ fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> 
             command.env_remove(k);
         }
     }
-    if config.kv != "f16" && !plan.plain {
-        command.args(["-ctk", &config.kv, "-ctv", &config.kv, "-fa", "on"]);
+    // Auto KV cache: full precision reads prompts ~25% faster on this kind of hardware;
+    // 8-bit halves the memory, which matters for long contexts.
+    let kv = if config.kv == "auto" { if plan.context <= 32768 { "f16" } else { "q8_0" } } else { config.kv.as_str() };
+    if !plan.plain {
+        command.args(["-fa", "on"]);
+        if kv != "f16" {
+            command.args(["-ctk", kv, "-ctv", kv]);
+        }
     }
+    // Prompt cache: keep recent conversations in RAM so going back to a chat, retrying
+    // or editing a message does not re-read the whole history. Sized to free memory.
+    let cache_mib = (crate::sys::memory().1 / (8 << 20)).clamp(256, 4096);
     if plan.cpu {
         command.args(["-dev", "none"]);
     }
@@ -181,11 +165,11 @@ fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> 
             "-np",
             "1",
             "-cram",
-            "0",
+            &if plan.plain { "0".to_string() } else { cache_mib.to_string() },
             "-b",
             if plan.plain { "512" } else { "2048" },
             "-ub",
-            if plan.plain { "256" } else { "512" },
+            if plan.plain { "256" } else { "1024" },
             "--reasoning",
             if config.think { "auto" } else { "off" },
             "--reasoning-format",
@@ -200,14 +184,12 @@ fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> 
         .args(if plan.plain { vec!["-fa", "off"] } else { vec!["--cache-reuse", "256"] })
         // Some templates always think; a zero budget makes "Thinking off" really skip it.
         .args(if config.think { vec![] } else { vec!["--reasoning-budget", "0"] })
-        .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Could not launch llama.cpp. {e}"))?;
-    if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
-        let error = std::io::Error::last_os_error();
+    if let Err(error) = job.assign(&child) {
         let _ = child.kill();
         let _ = child.wait();
         return Err(format!("Could not supervise llama.cpp. {error}"));
@@ -240,13 +222,10 @@ fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> 
 
 /// GPUs llama.cpp can offload to, e.g. `Vulkan0: Intel(R) Iris(R) Xe Graphics (16237 MiB, 15469 MiB free)`.
 pub fn devices(dir: &Path) -> Vec<Value> {
-    let Ok(out) = Command::new(dir.join("runtime/llama-server.exe"))
-        .arg("--list-devices")
-        .current_dir(dir.join("runtime"))
-        .creation_flags(0x08000000)
-        .stdin(Stdio::null())
-        .output()
-    else {
+    let bin = sys::exe(&dir.join("runtime"), "llama-server");
+    let mut cmd = Command::new(&bin);
+    sys::background(&mut cmd, &bin);
+    let Ok(out) = cmd.arg("--list-devices").current_dir(dir.join("runtime")).stdin(Stdio::null()).output() else {
         return vec![];
     };
     let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -553,7 +532,7 @@ fn diagnose(log: &[String]) -> Failure {
 fn valid_config(config: &Config) -> bool {
     (512..=262144).contains(&config.context)
         && (1..=128).contains(&config.threads)
-        && ["f16", "q8_0", "q4_0"].contains(&config.kv.as_str())
+        && ["auto", "f16", "q8_0", "q4_0"].contains(&config.kv.as_str())
 }
 /// Loopback-only HTTP client for the private llama.cpp server.
 fn local_agent() -> ureq::Agent {

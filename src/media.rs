@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufReader, Read},
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
@@ -80,8 +79,8 @@ pub fn generate_image(dir: PathBuf, out_dir: PathBuf, req: Value, job: Job, gpu:
     thread::spawn(move || {
         let result = (|| -> Result<Value, String> {
             let (folder, manifest) = pack_dir(&dir, "image", req["pack"].as_str().unwrap_or_default())?;
-            let bin = dir.join(if gpu { "runtime/sd/sd-cli.exe" } else { "runtime/sd-cpu/sd-cli.exe" });
-            let bin = if bin.is_file() { bin } else { dir.join("runtime/sd/sd-cli.exe") };
+            let bin = crate::sys::exe(&dir.join(if gpu { "runtime/sd" } else { "runtime/sd-cpu" }), "sd-cli");
+            let bin = if bin.is_file() { bin } else { crate::sys::exe(&dir.join("runtime/sd"), "sd-cli") };
             if !bin.is_file() {
                 return Err("Image runtime missing. Reinstall Mote to restore runtime\\sd.".into());
             }
@@ -99,6 +98,7 @@ pub fn generate_image(dir: PathBuf, out_dir: PathBuf, req: Value, job: Job, gpu:
             fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let out = out_dir.join(format!("mote-{}.png", stamp()));
             let mut cmd = Command::new(&bin);
+            crate::sys::background(&mut cmd, &bin);
             cmd.current_dir(bin.parent().unwrap());
             for (k, v) in manifest["args"].as_object().ok_or("Broken pack.json")? {
                 let v = v.as_str().filter(|v| safe_rel(v)).ok_or("Broken pack.json")?;
@@ -131,7 +131,6 @@ pub fn generate_image(dir: PathBuf, out_dir: PathBuf, req: Value, job: Job, gpu:
                 "-s", &seed.to_string(), "--sampling-method", sampler, "-t", &num_threads().to_string()])
                 .arg("-o")
                 .arg(&out)
-                .creation_flags(0x08000000)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
@@ -234,7 +233,7 @@ pub fn speak(dir: PathBuf, out_dir: PathBuf, req: Value, job: Job, emit: impl Fn
     thread::spawn(move || {
         let result = (|| -> Result<Value, String> {
             let (folder, manifest) = pack_dir(&dir, "voice", req["pack"].as_str().unwrap_or_default())?;
-            let bin = dir.join("runtime/tts/sherpa-onnx-offline-tts.exe");
+            let bin = crate::sys::exe(&dir.join("runtime/tts"), "sherpa-onnx-offline-tts");
             if !bin.is_file() {
                 return Err("Voice runtime missing. Reinstall Mote to restore runtime\\tts.".into());
             }
@@ -245,6 +244,7 @@ pub fn speak(dir: PathBuf, out_dir: PathBuf, req: Value, job: Job, emit: impl Fn
             fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
             let out = out_dir.join(format!("mote-{}.wav", stamp()));
             let mut cmd = Command::new(&bin);
+            crate::sys::background(&mut cmd, &bin);
             cmd.current_dir(bin.parent().unwrap());
             for (k, v) in manifest["args"].as_object().ok_or("Broken pack.json")? {
                 let v = v.as_str().filter(|v| safe_rel(v)).ok_or("Broken pack.json")?;
@@ -273,7 +273,6 @@ pub fn speak(dir: PathBuf, out_dir: PathBuf, req: Value, job: Job, emit: impl Fn
                 .arg(format!("--output-filename={}", out.display()))
                 .arg(format!("--speed={speed:.2}"))
                 .arg(&text)
-                .creation_flags(0x08000000)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped());

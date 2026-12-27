@@ -66,7 +66,7 @@ function openSettings(){
   const gpu=devices[0];
   content=setting('gpu','GPU acceleration',gpu?esc(gpu.name)+' · '+fmtSize(gpu.total)+'. Layers that do not fit stay in RAM automatically.':'No Vulkan GPU detected. Mote will use the CPU.','toggle')+
   setting('context','Context window',cap?'This model is capped at '+cap.toLocaleString()+' tokens. Larger windows need more memory; compress the KV cache to fit more.':'Limited by your model and available memory.',[2,4,8,16,32,64,128,256].map(n=>[n*1024,n+'K tokens']))+
-  setting('kv','KV cache','Compressing the cache fits 2-4x longer chats in the same memory.',[['f16','Full precision'],['q8_0','8-bit · recommended'],['q4_0','4-bit · longest context']])+
+  setting('kv','KV cache','Compressing the cache fits 2-4x longer chats in the same memory.',[['auto','Automatic · recommended'],['f16','Full precision · fastest'],['q8_0','8-bit · half the memory'],['q4_0','4-bit · longest context']])+
   setting('preload','Keep model ready','Load the model when Mote opens or when you start typing, so replies start instantly.','toggle')+
   setting('spec','Speculative decoding','Drafts repeated text such as code edits, so replies stream faster. Output is unchanged.','toggle')+
   setting('think','Thinking','Let reasoning models think before answering. Slower, often smarter.','toggle')+

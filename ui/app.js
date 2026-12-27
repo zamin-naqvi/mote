@@ -1,4 +1,5 @@
 'use strict';
+window.__errs=[];addEventListener('error',e=>__errs.push(String(e.message)));
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const send=(cmd,data={})=>window.ipc.postMessage(JSON.stringify({cmd,...data}));
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -50,7 +51,7 @@ const prompts=[
 function paintModes(){$('#modes').innerHTML=Object.entries(modes).map(([k,m],i)=>'<button class="'+(k===settings.mode?'chosen':'')+'" data-action="setMode" data-n="'+i+'">'+icon(m.icon)+m.name+'</button>').join('')}
 $('#cards').innerHTML=prompts.slice(0,4).map(([i,t,d],n)=>'<button data-action="prompt" data-n="'+n+'"><b>'+icon(i)+esc(t)+icon('arrow')+'</b><span>'+esc(d)+'</span></button>').join('');
 const input=$('#prompt'), dialog=$('dialog'), thread=$('#thread'), screenEl=$('#screen');
-const defaults={context:16384,limit:2048,theme:'light',controls:'windows',glow:true,kv:'q8_0',gpu:true,spec:true,think:false,preload:true,top_p:0.95,min_p:0.05,repeat_penalty:1.05,idle:10,lanes:6,font:15,temperature:0.6,
+const defaults={context:16384,limit:2048,theme:'light',controls:'windows',glow:true,kv:'auto',gpu:true,spec:true,think:false,preload:true,top_p:0.95,min_p:0.05,repeat_penalty:1.05,idle:10,lanes:6,font:15,temperature:0.6,
  system:'You are a helpful assistant. Give clear, concise answers.',threads:2,selected:'',mode:'general',online:false,
  voiceLang:'en',voiceModel:'',voiceSend:false,voiceCommands:true,silence:1300,
  autoOffline:false,terms:0,cpuModels:[]};
@@ -70,11 +71,22 @@ const useGpu=()=>settings.gpu&&!settings.cpuModels?.includes(settings.selected);
 const effectiveContext=()=>Math.min(settings.context,pick()?.context||131072);
 const currentName=()=>pretty(pick());
 const fmtSize=bytes=>bytes>=1e9?(bytes/1e9).toFixed(2)+' GB':Math.round(bytes/1e6)+' MB';
+const QUANT=/[-_.](?:i?q\d[\w]*|bf16|f16|f32|fp16|mxfp4)(?:[-_.].*)?$/i;
+const quantOf=m=>(m.name.match(/(?:^|[-_.])(i?q\d[\w]*|bf16|f16|f32|mxfp4)$/i)?.[1]||'').toUpperCase();
+const caps={qwen:'Qwen',gemma:'Gemma',llama:'Llama',it:'IT',vl:'VL',ad:'AD',gpt:'GPT',oss:'OSS',moe:'MoE',smolvlm:'SmolVLM',phi:'Phi',mistral:'Mistral',deepseek:'DeepSeek',r1:'R1',dolphin:'Dolphin'};
 function pretty(m){
  if(!m)return 'Select model';
- const name=m.name.replace(/[-_.](?:instruct[-_.])?(?:i?q\d|bf16|f16|f32)[\w.-]*$/i,'').replace(/[-_]/g,' ');
- return name.replace(/^qwen/i,'Qwen ').replace(/\b(\d+(?:\.\d+)?)b\b/ig,'$1B').replace(/\s+/g,' ').trim()||m.name;
+ const words=m.name.replace(QUANT,'').split(/[-_\s]+/).filter(Boolean).map(w=>{
+  if(/^\d+(\.\d+)?[bm]$/i.test(w))return w.slice(0,-1)+w.slice(-1).toUpperCase();
+  if(/^a\d+b$/i.test(w))return w.toUpperCase();
+  if(/^qwen\d+vl$/i.test(w))return 'Qwen'+w.slice(4,-2)+'-VL';
+  const v=w.match(/^([a-z]+)(\d+\.\d+)$/i);if(v)return (caps[v[1].toLowerCase()]||v[1][0].toUpperCase()+v[1].slice(1))+' '+v[2];
+  const base=w.match(/^([a-z]+)(\d*)$/i);if(base&&caps[base[1].toLowerCase()])return caps[base[1].toLowerCase()]+base[2];
+  return /^[a-z]/.test(w)?w[0].toUpperCase()+w.slice(1):w;
+ });
+ return words.join(' ')||m.name;
 }
+const uncensored=m=>/abliterat|uncensor|dolphin|lexi|hermes|nsfw/i.test(m.name);
 function save(){send('save',{state:{settings,chats,queue}})}
 function toast(message){
  clearTimeout(toastTimer);$('#toast').textContent=message;$('#toast').hidden=false;
@@ -249,6 +261,8 @@ function finish(error){
  if(msg.thought&&!msg.thinkTime)msg.thinkTime=Math.round((Date.now()-msg.started)/1000);
  if(!msg.thought)delete msg.thought;
  delete msg.started;delete msg.drafting;
+ // Remember the real speed on this PC for the model picker.
+ if(msg.speed>0.2&&!error){settings.speeds=settings.speeds||{};settings.speeds[settings.selected]=+msg.speed.toFixed(msg.speed>=10?0:1)}
  working=null;chromeUI();renderThread();if(autoScroll)bottom();
  scheduleRelease();
  if(!temporary)save();
@@ -293,6 +307,7 @@ window.receive=e=>{
   cores=Math.min(e.cores,128);models=e.models;defaults.threads=Math.max(1,Math.min(8,Math.ceil(cores/2)));
   settings={...defaults,...e.state?.settings};settings.threads=Math.min(cores,settings.threads);
   if('compact' in settings){settings.kv=settings.compact?'q8_0':'f16';delete settings.compact}
+  if(!settings.kvAuto){settings.kv='auto';settings.kvAuto=true}
   if(!modes[settings.mode])settings.mode='general';
   installedPacks=e.packs||installedPacks;
   whisper=e.whisper||[];version=e.version||'';
@@ -305,8 +320,9 @@ window.receive=e=>{
    settings.selected=fallbackPath();
    if(adapter)toast('The previous file is a LoRA adapter. '+(pick()?currentName()+' selected.':'Open a complete model to chat.'));
   }
-  chromeUI();paintModes();input.focus();preload();
+  chromeUI();paintModes();input.focus();setTimeout(preload,1200);
   if((settings.terms||0)<TERMS_VERSION)showTerms(true);
+  if(e.smoke)setTimeout(()=>send('smoke',{ok:!__errs.length,errors:__errs,models:models.length,whisper:whisper.length,katex:!!markdown('$x^2$')}),1500);
   break;
  case 'notice':toast(e.text);break;
  case 'memory':memory(e);break;
@@ -346,7 +362,7 @@ const buttons=(action,text,extra='')=>'<div class="dialog-buttons">'+extra+'<but
 function library(){openLibrary()}
 function performancePanel(){
  const gpu=devices[0];
- modal('This PC','<p>'+esc(ramInfo)+' · '+cores+' logical processors</p><div class="list"><div class="wide row">'+icon('cpu')+'<span>CPU<small>'+settings.threads+' threads · '+effectiveContext().toLocaleString()+' token context · '+(settings.kv==='f16'?'full':settings.kv==='q8_0'?'8-bit':'4-bit')+' KV cache</small></span></div>'+
+ modal('This PC','<p>'+esc(ramInfo)+' · '+cores+' logical processors</p><div class="list"><div class="wide row">'+icon('cpu')+'<span>CPU<small>'+settings.threads+' threads · '+effectiveContext().toLocaleString()+' token context · '+({auto:'automatic',f16:'full',q8_0:'8-bit',q4_0:'4-bit'}[settings.kv]||settings.kv)+' KV cache</small></span></div>'+
  '<div class="wide row">'+icon('zap')+'<span>'+(gpu?esc(gpu.name):'No GPU found')+'<small>'+(gpu?(settings.gpu?'Vulkan acceleration on · ':'Acceleration off · ')+fmtSize(gpu.free)+' free of '+fmtSize(gpu.total):'Mote runs on the CPU')+'</small></span></div>'+
  '<div class="wide row">'+icon(pick()?.vision?'eye':'box')+'<span>'+esc(currentName())+'<small>'+(pick()?fmtSize(pick().size)+' on disk · '+(pick().vision?'Sees images · ':''):'')+(loaded?'Loaded':busy?'Loading':'Unloaded')+'</small></span></div></div><p>'+(settings.idle?'Release after '+settings.idle+' idle minutes.':'Automatic release is off.')+' Layers that do not fit on the GPU stay in RAM, and models larger than RAM are streamed from disk. Mixture-of-experts models (names with A3B, A22B…) run fastest for their size.</p><div class="dialog-buttons">'+(loaded&&!busy?'<button data-action="unload">Unload model</button>':'')+'<button class="primary" data-action="settings">Settings</button></div>');
 }
@@ -358,13 +374,22 @@ function search(){
  q.oninput();q.focus();
 }
 function modelItems(){
- const list=models.filter(usable);
- return [{section:'On this PC'},...list.map(m=>({value:m.path,label:pretty(m),icon:m.vision?'eye':'box',
-  sub:fmtSize(m.size)+(m.context?' · '+Math.round(m.context/1024)+'K context':''),badge:m.vision?'Vision':'',selected:m.path===settings.selected})),
-  ...(list.length?[]:[{label:'No models yet',sub:'Open a GGUF file or download one',disabled:true}]),
-  {sep:true},{label:'Open GGUF file…',icon:'plus',action:'open'},{label:'Model library',icon:'search',action:'models'}];
+ const list=models.filter(usable).sort((a,b)=>a.size-b.size);
+ const gpu=devices[0];
+ const row=m=>{
+  const gb=m.size/1e9,tps=((settings.gpu&&gpu&&!settings.cpuModels?.includes(m.path))?28:18)/gb,badges=[];
+  if(m.path===settings.selected&&loaded)badges.push(['Loaded','live']);
+  if(m.vision)badges.push(['Vision','vision']);
+  if(uncensored(m))badges.push(['Uncensored','raw']);
+  if(settings.cpuModels?.includes(m.path))badges.push(['CPU','']);
+  return {value:m.path,label:pretty(m),icon:m.vision?'eye':'box',badges,selected:m.path===settings.selected,
+   sub:[fmtSize(m.size),m.context?Math.round(m.context/1024)+'K context':'',quantOf(m),settings.speeds?.[m.path]?settings.speeds[m.path]+' tok/s here':'~'+(tps>=10?Math.round(tps):tps.toFixed(1))+' tok/s'].filter(Boolean).join(' · ')};
+ };
+ const vision=list.filter(m=>m.vision),chat=list.filter(m=>!m.vision);
+ if(!list.length)return [{label:'No models yet',sub:'Open a GGUF file or download one from the library',disabled:true}];
+ return [...(chat.length?[{section:'Chat models'},...chat.map(row)]:[]),...(vision.length?[{section:'See images too'},...vision.map(row)]:[])];
 }
-
+const modelFooter=[{label:'Get more models',icon:'download',action:'models'},{label:'Open a GGUF file…',icon:'plus',action:'open'}];
 const actions={
  close:()=>send('close'),minimize:()=>send('minimize'),maximize:()=>send('maximize'),
  collapse:()=>document.body.classList.toggle('collapsed'),recents:()=>$('.recent').classList.toggle('folded'),
@@ -373,7 +398,7 @@ const actions={
  unload:()=>{release();dismiss();toast('Model unloaded')},
  open:()=>send('open'),refresh:()=>send('refresh'),select:n=>{dismiss();choose(models[n].path);backChat();input.focus()},
  attach:()=>send('attach'),detach:()=>{attachment=null;chromeUI()},dropImage:n=>{images.splice(n,1);resize();chromeUI()},send:submit,
- modelMenu:(_,el)=>openMenu(el,modelItems(),it=>{if(it.action)return act(it.action);if(working_())return toast('Stop the reply first.');choose(it.value);toast(currentName()+' selected')},{width:310}),
+ modelMenu:(_,el)=>openMenu(el,modelItems(),it=>{if(it.action)return act(it.action);if(working_())return toast('Stop the reply first.');if(it.value===settings.selected)return;choose(it.value);toast(currentName()+' selected')},{width:400,search:'Search models',footer:modelFooter,align:el.classList.contains('picker')?'center':'start'}),
  prompts:()=>modal('Prompt library',prompts.map(([i,t,d],n)=>'<button class="wide" data-action="prompt" data-n="'+n+'">'+icon(i)+'<span>'+esc(t)+'<small>'+esc(d)+'</small></span></button>').join('')),
  prompt:n=>{dismiss();input.value=prompts[n][3]+input.value;resize();input.focus()},
  edit:n=>{editing=chats[n];modal('Edit chat','<input id="rename" maxlength="80" value="'+esc(editing.title)+'">'+buttons('rename','Save','<button style="margin-right:auto" class="danger" data-action="delete">Delete</button>'));$('#rename').select()},

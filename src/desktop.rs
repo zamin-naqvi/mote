@@ -13,12 +13,11 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    platform::windows::WindowBuilderExtWindows,
     window::{Icon, WindowBuilder},
 };
-use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use wry::{DragDropEvent, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{DragDropEvent, WebContext, WebViewBuilder};
 
+#[cfg(windows)]
 pub const BROWSER_ARGS: &str = "--disable-features=Translate,msSmartScreenProtection,OptimizationHints --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --no-first-run --no-pings --proxy-server=http://127.0.0.1:9";
 enum Action {
     Input(Value),
@@ -33,14 +32,8 @@ fn notice(proxy: &Proxy, message: impl ToString) {
     output(proxy, json!({"type":"notice","text":message.to_string()}));
 }
 fn memory() -> Value {
-    let mut s = MEMORYSTATUSEX {
-        dwLength: size_of::<MEMORYSTATUSEX>() as _,
-        ..Default::default()
-    };
-    unsafe {
-        GlobalMemoryStatusEx(&mut s);
-    }
-    json!({"type":"memory","total":s.ullTotalPhys,"available":s.ullAvailPhys})
+    let (total, available) = crate::sys::memory();
+    json!({"type":"memory","total":total,"available":available})
 }
 fn describe(path: &Path) -> Option<Value> {
     if !path.extension()?.eq_ignore_ascii_case("gguf") || !path.is_file() {
@@ -118,8 +111,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if !dir.join("runtime").exists() && dir.ends_with("target/release") {
         dir = dir.parent().unwrap().parent().unwrap().join("Mote");
     }
-    let data =
-        PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("Missing LOCALAPPDATA")?).join("Mote");
+    let data = crate::sys::data_dir().ok_or("Could not find a folder for Mote's data")?;
     fs::create_dir_all(&data)?;
     let history = data.join("workspace.json");
     let index = data.join("library.json");
@@ -131,11 +123,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut engine = Engine::default();
     let mut download = hub::Download::default();
     let mut voice = voice::Voice::default();
+    let saved: Value = fs::read(&history).ok().and_then(|s| serde_json::from_slice(&s).ok()).unwrap_or_default();
     // Internet access stays off unless the user turns on model downloads.
-    let mut online = fs::read(&history)
-        .ok()
-        .and_then(|s| serde_json::from_slice::<Value>(&s).ok())
-        .is_some_and(|s| s["settings"]["online"] == true);
+    let mut online = saved["settings"]["online"] == true;
+    let background: (u8, u8, u8, u8) = if saved["settings"]["theme"] == "light" { (250, 250, 250, 255) } else { (25, 25, 27, 255) };
     let events = EventLoopBuilder::<Action>::with_user_event().build();
     let proxy = events.create_proxy();
     let ipc = proxy.clone();
@@ -148,10 +139,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             ((s.width * 0.89).min(1260.), (s.height * 0.86).min(880.))
         })
         .unwrap_or((1120., 780.));
-    let window = WindowBuilder::new()
-        .with_title("Mote")
-        .with_decorations(false)
-        .with_undecorated_shadow(true)
+    let builder = WindowBuilder::new().with_title("Mote").with_decorations(false).with_background_color(background);
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_undecorated_shadow(true)
+    };
+    let window = builder
         .with_window_icon(Some(icon))
         .with_inner_size(LogicalSize::new(w, h))
         .with_min_inner_size(LogicalSize::new(680., 510.))
@@ -170,8 +164,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("/*STYLE*/", include_str!("../ui/style.css"))
         .replace("/*PANELS*/", include_str!("../ui/panels.css"))
         .replace("/*FEATURES*/", include_str!("../ui/features.css"))
-        .replace("/*KATEXCSS*/", include_str!("../ui/vendor/katex.css"))
-        .replace("/*KATEX*/", include_str!("../ui/vendor/katex.min.js"))
         .replace("/*MARKDOWN*/", include_str!("../ui/markdown.js"))
         .replace("/*VOICE*/", include_str!("../ui/voice.js"))
         .replace("/*PAGES*/", include_str!("../ui/pages.js"))
@@ -186,12 +178,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // WebView2 may report the initial NavigateToString as a data URI.
     // Allow the single embedded document and refuse subsequent navigation.
     let first_document = std::cell::Cell::new(true);
-    let web=WebViewBuilder::new_with_web_context(&mut context)
-        .with_incognito(true).with_devtools(false).with_hotkeys_zoom(false)
-        .with_browser_accelerator_keys(false).with_default_context_menus(false)
-        // The UI never needs the network (IPC and inline HTML only). A dead proxy stops
-        // WebView2's own background requests (experiments, reputation checks, telemetry).
-        .with_additional_browser_args(BROWSER_ARGS)
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
+        .with_incognito(true).with_devtools(false).with_hotkeys_zoom(false).with_background_color(background);
+    // The UI never needs the network (IPC and inline HTML only). On Windows a dead proxy
+    // also stops WebView2's own background requests (experiments, reputation checks, telemetry).
+    #[cfg(windows)]
+    let builder = {
+        use wry::WebViewBuilderExtWindows;
+        builder.with_browser_accelerator_keys(false).with_default_context_menus(false).with_additional_browser_args(BROWSER_ARGS)
+    };
+    let builder = builder
         .with_navigation_handler(move |_|first_document.replace(false))
         .with_new_window_req_handler(|_,_|wry::NewWindowResponse::Deny)
         .with_drag_drop_handler(move|e|{
@@ -200,7 +196,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
         .with_ipc_handler(move|r|{
             if let Ok(v)=serde_json::from_str(r.body()){let _=ipc.send_event(Action::Input(v));}
-        }).with_html(html).build(&window)?;
+        }).with_html(html);
+    #[cfg(windows)]
+    let web = builder.build(&window)?;
+    #[cfg(target_os = "linux")]
+    let web = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(window.default_vbox().ok_or("No GTK container for the window")?)?
+    };
     let mut active = None;
     let images_dir = data.join("images");
     let audio_dir = data.join("audio");
@@ -302,7 +306,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         &proxy,
                         json!({"type":"init","models":models,"state":state,"cores":cores,
                             "whisper":voice::models(&dir),"version":env!("CARGO_PKG_VERSION"),
-                            "home":env::var_os("USERPROFILE").map(PathBuf::from),
+                            "home":crate::sys::home(),"os":std::env::consts::OS,"smoke":env::var_os("MOTE_SMOKE").is_some(),
                         "packs":crate::media::packs(&dir)}),
                     );
                     output(&proxy, memory());
@@ -392,7 +396,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "revealMedia" => {
                     let folder = if v["kind"] == "audio" { audio_dir.clone() } else { images_dir.clone() };
                     let _ = fs::create_dir_all(&folder);
-                    let _ = std::process::Command::new("explorer.exe").arg(&folder).spawn();
+                    crate::sys::reveal(&folder);
+                }
+                // Self-test for CI and new platforms: the UI reports back, then Mote quits.
+                "smoke" => {
+                    println!("MOTE_SMOKE {v}");
+                    engine.unload();
+                    *flow = ControlFlow::Exit;
+                }
+                "katex" => {
+                    let css = serde_json::to_string(include_str!("../ui/vendor/katex.css")).unwrap();
+                    let script = format!("(()=>{{const s=document.createElement('style');s.textContent={css};document.head.append(s)}})();{};window.katexReady&&katexReady()", include_str!("../ui/vendor/katex.min.js"));
+                    let _ = web.evaluate_script(&script);
                 }
                 "voiceStop" => voice.stop(),
                 "voiceCancel" => voice.cancel(),

@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::os::windows::process::CommandExt;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
@@ -325,13 +324,14 @@ fn transfer(
     let _ = fs::remove_file(map);
     if model.extract {
         emit(json!({"type":"progress","bytes":total,"speed":0,"phase":"Unpacking"}));
-        // Windows 10+ ships bsdtar, which reads .tar.bz2 directly.
-        let status = std::process::Command::new("tar")
+        // Windows 10+ ships bsdtar and Linux ships GNU tar; both read .tar.bz2.
+        let mut tar = std::process::Command::new("tar");
+        crate::sys::background(&mut tar, Path::new("tar"));
+        let status = tar
             .arg("-xjf")
             .arg(&dest)
             .arg("-C")
             .arg(dir)
-            .creation_flags(0x08000000)
             .status()
             .map_err(|e| format!("Could not unpack. {e}"))?;
         if !status.success() {

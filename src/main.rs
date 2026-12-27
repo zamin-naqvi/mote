@@ -4,6 +4,7 @@ mod engine;
 mod gguf;
 mod hub;
 mod media;
+mod sys;
 mod voice;
 fn main() {
     if let Err(error) = desktop::run() {

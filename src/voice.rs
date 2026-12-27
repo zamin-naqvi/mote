@@ -6,7 +6,6 @@ use cpal::{
 };
 use serde_json::{Value, json};
 use std::{
-    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -130,21 +129,22 @@ pub fn clean(text: &str) -> String {
 }
 
 pub fn transcribe(dir: &Path, wav: &Path, options: &Options) -> Result<String, String> {
-    let bin = dir.join("runtime/whisper/whisper-cli.exe");
+    let bin = crate::sys::exe(&dir.join("runtime/whisper"), "whisper-cli");
     if !bin.is_file() {
         return Err("Voice runtime missing. Reinstall Mote to restore runtime\\whisper.".into());
     }
     if !options.model.is_file() {
         return Err("Whisper model missing. Add a ggml .bin model to models\\whisper.".into());
     }
-    let output = Command::new(&bin)
+    let mut cmd = Command::new(&bin);
+    crate::sys::background(&mut cmd, &bin);
+    let output = cmd
         .current_dir(bin.parent().unwrap())
         .arg("-m")
         .arg(&options.model)
         .arg("-f")
         .arg(wav)
         .args(["-l", &options.language, "-t", &options.threads.to_string(), "-nt", "-np", "-sns"])
-        .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("Could not start whisper. {e}"))?;
@@ -215,7 +215,7 @@ fn record(
     let host = cpal::default_host();
     let device = host
         .default_input_device()
-        .ok_or("No microphone found. Connect one and allow desktop apps to use it in Windows privacy settings.")?;
+        .ok_or("No microphone found. Connect one and check that apps may use it in your system's privacy settings.")?;
     let supported = device
         .default_input_config()
         .map_err(|e| format!("Microphone unavailable. {e}"))?;
