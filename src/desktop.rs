@@ -171,6 +171,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("/*CATALOG*/", include_str!("../ui/catalog.js"))
         .replace("/*PACKS*/", include_str!("../ui/packs.js"))
         .replace("/*STUDIO*/", include_str!("../ui/studio.js"))
+        .replace("/*TRAIN*/", include_str!("../ui/train.js"))
         .replace("/*LEGAL*/", include_str!("../ui/legal.js"))
         .replace("/*LEGALDATA*/", &format!("const LEGAL={};", json!({"privacy":include_str!("../PRIVACY.md"),"terms":include_str!("../TERMS.md"),"notices":include_str!("../THIRD_PARTY_NOTICES.md")})))
         .replace("/*URBANIST*/", include_str!("../ui/vendor/urbanist.css"))
@@ -210,6 +211,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let audio_dir = data.join("audio");
     let image_job = crate::media::Job::default();
     let voice_job = crate::media::Job::default();
+    let datasets_dir = data.join("datasets");
+    let trainer = crate::train::Trainer::default();
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         let _keep_context = &context;
@@ -219,6 +222,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                trainer.cancel();
                 engine.unload();
                 *flow = ControlFlow::Exit;
             }
@@ -231,6 +235,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             Event::UserEvent(Action::Output(v)) => {
                 if v["type"] == "voiceEnd" {
                     voice.finish();
+                }
+                if v["type"] == "trainDone" && v["path"].is_string() {
+                    models = scan(&dir, &extra);
+                    output(&proxy, json!({"type":"models","models":models}));
                 }
                 if v["type"] == "downloadEnd" {
                     download.finish();
@@ -409,6 +417,57 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let script = format!("(()=>{{const s=document.createElement('style');s.textContent={css};document.head.append(s)}})();{};window.katexReady&&katexReady()", include_str!("../ui/vendor/katex.min.js"));
                     let _ = web.evaluate_script(&script);
                 }
+                "dsList" => output(&proxy, json!({"type":"datasets","items":crate::train::list(&datasets_dir)})),
+                "dsLoad" => {
+                    let id = v["id"].as_str().unwrap_or_default();
+                    output(&proxy, json!({"type":"dataset","id":id,"data":crate::train::load(&datasets_dir, id)}));
+                }
+                "dsSave" => {
+                    if let Err(e) = crate::train::save(&datasets_dir, v["id"].as_str().unwrap_or_default(), &v["data"]) {
+                        notice(&proxy, format!("Could not save the dataset. {e}"));
+                    }
+                }
+                "dsRemove" => {
+                    crate::train::remove(&datasets_dir, v["id"].as_str().unwrap_or_default());
+                    output(&proxy, json!({"type":"datasets","items":crate::train::list(&datasets_dir)}));
+                }
+                "dsImport" => {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_parent(&window)
+                        .add_filter("Datasets", &["jsonl", "json", "csv", "tsv", "txt", "md"])
+                        .add_filter("All files", &["*"])
+                        .pick_file()
+                    {
+                        match crate::train::read_import(&path) {
+                            Ok(text) => output(&proxy, json!({"type":"dsFile","name":path.file_stem().map(|s| s.to_string_lossy()),"ext":path.extension().map(|s| s.to_string_lossy().to_lowercase()),"text":text})),
+                            Err(e) => notice(&proxy, e),
+                        }
+                    }
+                }
+                "train" => {
+                    let model = PathBuf::from(v["model"].as_str().unwrap_or_default());
+                    if !models.iter().any(|m| m["path"] == json!(model)) {
+                        output(&proxy, json!({"type":"trainDone","error":"Pick a local model to train."}));
+                        return;
+                    }
+                    let rows = v["rows"].as_array().into_iter().flatten().filter_map(|r| {
+                        let s = |i: usize| r[i].as_str().unwrap_or_default().to_owned();
+                        (!s(1).trim().is_empty() && !s(2).trim().is_empty()).then(|| (s(0), s(1), s(2)))
+                    }).collect();
+                    let job = crate::train::Job {
+                        model,
+                        rows,
+                        epochs: v["epochs"].as_u64().unwrap_or(2).clamp(1, 50) as u32,
+                        lr: v["lr"].as_f64().unwrap_or(1e-5).clamp(1e-7, 1e-2) as f32,
+                        context: v["context"].as_u64().unwrap_or(512).clamp(64, 4096) as u32,
+                        name: v["name"].as_str().unwrap_or("trained").to_owned(),
+                    };
+                    let p = proxy.clone();
+                    if let Err(e) = trainer.start(dir.join("runtime"), dir.join("models"), data.join("training"), job, move |v| output(&p, v)) {
+                        output(&proxy, json!({"type":"trainDone","error":e}));
+                    }
+                }
+                "trainCancel" => trainer.cancel(),
                 "voiceStop" => voice.stop(),
                 "voiceCancel" => voice.cancel(),
                 "export" => {
@@ -557,6 +616,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = window.drag_window();
                 }
                 "close" => {
+                    trainer.cancel();
                     voice.cancel();
                     image_job.cancel();
                     engine.unload();

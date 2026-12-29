@@ -7,6 +7,7 @@ mod knowledge;
 mod media;
 mod sys;
 mod tools;
+mod train;
 mod voice;
 fn main() {
     if let Err(error) = desktop::run() {

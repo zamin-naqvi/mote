@@ -28,7 +28,7 @@ $zip = "downloads/llama-$llama-vulkan.zip"
 Get-VerifiedFile "https://github.com/ggml-org/llama.cpp/releases/download/$llama/llama-$llama-bin-win-vulkan-x64.zip" $zip '5D23E70DFC05201518B05EC7D5B3F475C8A068FEBF9FAF86E79D6D717597F5AF'
 Expand-Archive -LiteralPath $zip -DestinationPath "downloads/llama-$llama" -Force
 Get-ChildItem "downloads/llama-$llama" -File |
-    Where-Object { $_.Name -match '^(ggml.*\.dll|llama\.dll|llama-common\.dll|llama-server(-impl)?\.(exe|dll)|mtmd\.dll|libomp\.dll|LICENSE.*)$' -and $_.Name -ne 'ggml-rpc.dll' } |
+    Where-Object { $_.Name -match '^(ggml.*\.dll|llama\.dll|llama-common\.dll|llama-(server|quantize)(-impl)?\.(exe|dll)|mtmd\.dll|libomp\.dll|LICENSE.*)$' -and $_.Name -ne 'ggml-rpc.dll' } |
     Copy-Item -Destination Mote/runtime
 Get-VerifiedFile "https://raw.githubusercontent.com/ggml-org/llama.cpp/$llama/LICENSE" 'Mote/runtime/LICENSE-llama.cpp.txt' '94F29BBED6A22C35B992C5C6EBF0E7C92F13B836B90F36F461C9CF2F0F1D010D'
 

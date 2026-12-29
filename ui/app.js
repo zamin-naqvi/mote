@@ -54,7 +54,7 @@ const input=$('#prompt'), dialog=$('dialog'), thread=$('#thread'), screenEl=$('#
 const defaults={context:16384,limit:2048,theme:'light',controls:'windows',glow:true,kv:'auto',gpu:true,spec:true,think:false,preload:true,top_p:0.95,min_p:0.05,repeat_penalty:1.05,idle:10,lanes:6,font:15,temperature:0.6,
  system:'You are a helpful assistant. Give clear, concise answers.',threads:2,selected:'',mode:'general',online:false,
  voiceLang:'en',voiceModel:'',voiceSend:false,voiceCommands:true,silence:1300,
- autoOffline:false,terms:0,cpuModels:[]};
+ autoOffline:false,terms:0,cpuModels:[],teach:''};
 const TERMS_VERSION=2;
 const modes={
  general:{name:'General',icon:'chat',hint:'Everyday questions and tasks'},
@@ -68,7 +68,7 @@ const usable=m=>m&&!m.adapter&&!m.projector;
 const pick=()=>models.find(m=>usable(m)&&m.path===settings.selected);
 const fallbackPath=()=>models.find(usable)?.path||'';
 const useGpu=()=>settings.gpu&&!settings.cpuModels?.includes(settings.selected);
-const effectiveContext=()=>Math.min(settings.context,pick()?.context||131072);
+const effectiveContext=()=>Math.max(512,Math.min(settings.context,pick()?.context||131072));
 const currentName=()=>pretty(pick());
 const fmtSize=bytes=>bytes>=1e9?(bytes/1e9).toFixed(2)+' GB':Math.round(bytes/1e6)+' MB';
 const QUANT=/[-_.](?:i?q\d[\w]*|bf16|f16|f32|fp16|mxfp4)(?:[-_.].*)?$/i;
@@ -187,11 +187,15 @@ function liveTick(){
  if(live.shown<full.length)paintWorking();
 }
 let preloading=false;
+// One config for chat, preload and labelling, so they share the loaded model.
+function engineConfig(){
+ const {threads,kv,spec,think}=settings;
+ return {threads,context:effectiveContext(),kv,gpu:useGpu(),spec,think,model:settings.selected};
+}
 function preload(){
- if(loaded||busy||preloading||!settings.preload||!pick())return;
+ if(loaded||busy||preloading||!settings.preload||!pick()||train.run)return;
  preloading=true;
- const {threads,kv,gpu,spec,think}=settings;
- send('preload',{config:{threads,context:effectiveContext(),kv,gpu:useGpu(),spec,think,model:settings.selected}});
+ send('preload',{config:engineConfig()});
 }
 function exportText(chat){
  return '# '+chat.title+'\n\n'+chat.messages.filter(m=>(m.content||m.file||m.images?.length)&&m.role!=='tool'&&!m.auto).map(m=>
@@ -230,6 +234,7 @@ function generate(){
  const messages=apiMessages();
  const mode=modes[chatMode()]||modes.general;
  let system=(mode.system||settings.system).trim()+'\n\nFormat replies in Markdown: headings, lists, tables and fenced code blocks with a language tag where they help. Write math in LaTeX, inline as $...$ and display as $$...$$.';
+ system+=teachExamples(current.messages.findLast(m=>m.role==='user'&&!m.auto)?.content||'');
  messages.unshift({role:'system',content:system});
  clearTimeout(releaseTimer);busy=true;autoScroll=true;
  working={role:'assistant',name:currentName(),content:'',thought:'',started:Date.now()};
@@ -237,14 +242,16 @@ function generate(){
  current.messages.push(working);
  Object.assign(live,{shown:0,stable:'',thought:-1,folded:false});
  chromeUI();renderThread();bottom();
- const {threads,kv,gpu,spec,think,limit,top_p,min_p,repeat_penalty}=settings;const context=effectiveContext();
+ const {limit,top_p,min_p,repeat_penalty}=settings;
  const temperature=mode.temperature??settings.temperature;
- const request={config:{threads,context,kv,gpu:useGpu(),spec,think,model:settings.selected},messages,temperature,limit,top_p,min_p,repeat_penalty};
+ const request={config:engineConfig(),messages,temperature,limit,top_p,min_p,repeat_penalty};
  send('chat',{id:++seq,request});
 }
 function submit(){
  if(busy){release();return finish('Stopped')}
  if(!pick())return library();
+ if(train.label)return toast('Wait for labelling to finish, or stop it in Training.');
+ if(train.run)return toast('Training is using the memory. Stop it or wait until it finishes.');
  const content=input.value.trim();
  if(!content&&!attachment&&!images.length){input.focus();return}
  if(images.length&&!pick().vision)return toast(currentName()+' cannot see images. Pick a vision model (it needs its mmproj file in the models folder).');
@@ -300,7 +307,7 @@ input.addEventListener('paste',e=>{
  files.forEach(f=>{const r=new FileReader();r.onload=()=>addImage(f.name||'Pasted image',r.result);r.readAsDataURL(f)});
 });
 window.receive=e=>{
- if(studioEvent(e)||pageEvent(e)||voiceEvent(e))return;
+ if(trainEvent(e)||studioEvent(e)||pageEvent(e)||voiceEvent(e))return;
  if(e.id!=null&&(e.id!==seq||!busy))return;
  switch(e.type){
  case 'init':
@@ -321,6 +328,7 @@ window.receive=e=>{
    if(adapter)toast('The previous file is a LoRA adapter. '+(pick()?currentName()+' selected.':'Open a complete model to chat.'));
   }
   chromeUI();paintModes();input.focus();setTimeout(preload,1200);
+  if(settings.teach)send('dsLoad',{id:settings.teach});
   if((settings.terms||0)<TERMS_VERSION)showTerms(true);
   if(e.smoke)setTimeout(()=>send('smoke',{ok:!__errs.length,errors:__errs,models:models.length,whisper:whisper.length,katex:!!markdown('$x^2$')}),1500);
   break;

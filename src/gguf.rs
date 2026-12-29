@@ -14,6 +14,8 @@ pub struct Header {
     pub context: Option<u64>,
     pub adapter: bool,
     pub projector: bool,
+    /// general.architecture, e.g. qwen3, llama, gemma3.
+    pub arch: String,
 }
 
 /// Find the vision projector for a model: an mmproj GGUF in the same folder whose
@@ -85,6 +87,9 @@ pub fn inspect(path: &Path) -> Option<Header> {
                 break;
             }
             // Vision projectors (mmproj) pair with a chat model; they cannot chat alone.
+            if key == b"general.architecture" {
+                header.arch = String::from_utf8_lossy(&value).into_owned();
+            }
             if value == b"clip" || value == b"mmproj" {
                 header.projector = true;
             }
