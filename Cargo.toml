@@ -14,9 +14,11 @@ sha2 = "0.10"
 getrandom = "0.4"
 cpal = "0.18.2"
 base64 = "0.23.1"
+pdf-extract = "0.12.1"
+jpeg-encoder = "0.7.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_Security", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_Security", "Win32_Security_Isolation", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 rfd = { version = "0.18", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -25,8 +27,6 @@ tao = { version = "0.38", default-features = false, features = ["rwh_06", "x11"]
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 libc = "0.2"
 
-[dev-dependencies]
-jpeg-encoder = "0.7.1"
 
 [build-dependencies]
 embed-resource = "3"

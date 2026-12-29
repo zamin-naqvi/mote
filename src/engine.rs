@@ -17,7 +17,7 @@ fn yes() -> bool {
 fn f16() -> String {
     "f16".into()
 }
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Config {
     pub model: PathBuf,
     pub context: u32,
@@ -35,11 +35,28 @@ pub struct Config {
     /// Let reasoning models think before answering.
     #[serde(default)]
     pub think: bool,
+    /// GPUs to use, e.g. ["Vulkan0","Vulkan1"]. Empty picks automatically; several split the model.
+    #[serde(default)]
+    pub devices: Vec<String>,
+    /// Fixed port and key for the local API (127.0.0.1 only). 0 / empty picks a private random one.
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub key: String,
+}
+/// An OpenAI-compatible engine the user runs themselves (Ollama, vLLM, LM Studio, a router...).
+/// Mote only talks to engines on this PC or the local network.
+#[derive(Clone, Debug, Deserialize)]
+pub struct External {
+    pub url: String,
+    #[serde(default)]
+    pub key: String,
+    pub model: String,
 }
 /// OpenAI chat messages, passed through as JSON: content can be text or an array
 /// with images, and assistant/tool turns carry tool calls.
 pub type Message = Value;
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Request {
     pub config: Config,
     pub messages: Vec<Message>,
@@ -50,6 +67,15 @@ pub struct Request {
     pub min_p: f32,
     #[serde(default = "repeat")]
     pub repeat_penalty: f32,
+    /// Send the chat to one of the user's own engines instead of the bundled llama.cpp.
+    #[serde(default)]
+    pub engine: Option<External>,
+    /// Tool definitions for Agent mode.
+    #[serde(default)]
+    pub tools: Option<Value>,
+    /// Summarize older turns instead of dropping them when the context fills up.
+    #[serde(default)]
+    pub compact: bool,
 }
 fn min_p() -> f32 {
     0.05
@@ -104,13 +130,18 @@ fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> 
         }
         _ => {}
     }
-    let port = TcpListener::bind("127.0.0.1:0")
-        .and_then(|s| s.local_addr())
-        .map_err(|e| e.to_string())?
-        .port();
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-    let key = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let port = if config.port > 0 {
+        config.port
+    } else {
+        TcpListener::bind("127.0.0.1:0").and_then(|s| s.local_addr()).map_err(|e| e.to_string())?.port()
+    };
+    let key = if config.key.len() >= 16 {
+        config.key.clone()
+    } else {
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+        bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    };
     let job = sys::Job::new().map_err(|e| e.to_string())?;
     let mut command = Command::new(&bin);
     sys::background(&mut command, &bin);
@@ -136,6 +167,15 @@ fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> 
     let cache_mib = (crate::sys::memory().1 / (8 << 20)).clamp(256, 4096);
     if plan.cpu {
         command.args(["-dev", "none"]);
+    } else if !config.devices.is_empty() {
+        // Use the chosen GPUs; with several, llama.cpp splits the layers between them.
+        command.arg("-dev").arg(config.devices.join(","));
+        if config.devices.len() > 1 {
+            command.args(["--split-mode", "layer"]);
+        }
+    }
+    if let Some(name) = config.model.file_stem() {
+        command.arg("--alias").arg(name);
     }
     if let Some(projector) = crate::gguf::projector_for(&config.model) {
         command.arg("--mmproj").arg(projector);
@@ -373,6 +413,21 @@ impl Engine {
         request: Request,
         emit: impl Fn(Value) + Send + 'static,
     ) -> Result<(), String> {
+        if let Some(ext) = request.engine.clone() {
+            let base = local_host(&ext.url)?;
+            if ext.model.is_empty() || ext.model.len() > 256 || request.messages.is_empty() {
+                return Err("Pick a model from your engine.".into());
+            }
+            thread::spawn(move || {
+                emit(json!({"type":"ready"}));
+                let auth = if ext.key.is_empty() { String::new() } else { format!("Bearer {}", ext.key) };
+                match converse(&external_agent(), &base, &auth, Some(&ext.model), request, &emit) {
+                    Ok(()) => emit(json!({"type":"done"})),
+                    Err(error) => emit(json!({"type":"error","error":error})),
+                }
+            });
+            return Ok(());
+        }
         let config = &request.config;
         if !valid_config(config)
             || !(1..=32768).contains(&request.limit)
@@ -414,73 +469,126 @@ impl Engine {
         request.config.context = request.config.context.min(context);
         let auth = format!("Bearer {}", endpoint.key);
         emit(json!({"type":"ready","context":request.config.context}));
-        loop {
-            let template = json!({"messages":request.messages,"add_generation_prompt":true});
-            let query = |route: &str, body: Value| -> Option<Value> {
-                let mut res = agent
-                    .post(format!("{}/{route}", endpoint.url))
-                    .header("Authorization", &auth)
-                    .header("Content-Type", "application/json")
-                    .send(body.to_string())
-                    .ok()?;
-                if res.status() != 200 {
-                    return None;
-                }
-                serde_json::from_reader(res.body_mut().as_reader()).ok()
-            };
-            // Images change the prompt size, so only pre-count text chats.
-            let plain = request.messages.iter().all(|m| m["content"].is_string());
-            let count=if !plain { None } else { query("apply-template",template) }
-                .and_then(|v|query("tokenize",json!({"content":v["prompt"].as_str()?,"add_special":true,"parse_special":true})))
-                .and_then(|v|Some(v["tokens"].as_array()?.len() as u32));
-            let mut limit = request.limit;
-            if let Some(used) = count {
-                let left = request.config.context.saturating_sub(used + 8);
-                if left < request.limit.min(request.config.context / 3)
-                    && trim_turn(&mut request.messages)
-                {
-                    emit(json!({"type":"trimmed"}));
+        converse(&agent, &format!("{}/v1", endpoint.url), &auth, None, request, emit)
+    }
+}
+/// Send a chat to an OpenAI-compatible server (the bundled llama.cpp or the user's engine)
+/// and stream the reply. When the context is full, older turns are summarized or dropped.
+fn converse(agent: &ureq::Agent, base: &str, auth: &str, model: Option<&str>, mut request: Request, emit: &impl Fn(Value)) -> Result<(), String> {
+    let bundled = model.is_none();
+    let root = base.trim_end_matches("/v1").to_owned();
+    let mut compacted = false;
+    loop {
+        let template = json!({"messages":request.messages,"add_generation_prompt":true});
+        let query = |route: &str, body: Value| -> Option<Value> {
+            let mut res = agent.post(format!("{root}/{route}")).header("Authorization", auth).header("Content-Type", "application/json").send(body.to_string()).ok()?;
+            if res.status() != 200 {
+                return None;
+            }
+            serde_json::from_reader(res.body_mut().as_reader()).ok()
+        };
+        // Images and tools change the prompt size, so only pre-count plain text chats on llama.cpp.
+        let plain = bundled && request.tools.is_none() && request.messages.iter().all(|m| m["content"].is_string());
+        let count = if !plain { None } else { query("apply-template", template) }
+            .and_then(|v| query("tokenize", json!({"content":v["prompt"].as_str()?,"add_special":true,"parse_special":true})))
+            .and_then(|v| Some(v["tokens"].as_array()?.len() as u32));
+        let mut limit = request.limit;
+        if let Some(used) = count {
+            let left = request.config.context.saturating_sub(used + 8);
+            if left < request.limit.min(request.config.context / 3) {
+                if request.compact && !compacted && compact(agent, base, auth, model, &mut request.messages, emit) {
+                    compacted = true;
                     continue;
                 }
-                if left == 0 {
-                    return Err(
-                        "Message exceeds context. Shorten it or increase context in Settings."
-                            .into(),
-                    );
-                }
-                limit = limit.min(left);
-                emit(json!({"type":"usage","used":used}));
-            }
-            let payload = json!({"messages":request.messages,"temperature":request.temperature,
-                "top_p":request.top_p,"min_p":request.min_p,"repeat_penalty":request.repeat_penalty,
-                "stream":true,"stream_options":{"include_usage":true},"max_tokens":limit,"cache_prompt":true,
-                "timings_per_token":true});
-            let mut response = agent
-                .post(format!("{}/v1/chat/completions", endpoint.url))
-                .header("Authorization", &auth)
-                .header("Content-Type", "application/json")
-                .send(payload.to_string())
-                .map_err(|e| format!("Local inference stopped. {e}"))?;
-            if response.status() == 200 {
-                return read_stream(BufReader::new(response.body_mut().as_reader()), emit);
-            }
-            let body = response.body_mut().read_to_string().unwrap_or_default();
-            let error = serde_json::from_str::<Value>(&body).unwrap_or_default();
-            let msg = error["error"]["message"]
-                .as_str()
-                .unwrap_or("Local model rejected this request.");
-            if msg.to_lowercase().contains("context")
-                || error["error"]["type"] == "exceed_context_size_error"
-            {
                 if trim_turn(&mut request.messages) {
                     emit(json!({"type":"trimmed"}));
                     continue;
                 }
-                return Err("This message exceeds the context window. Shorten it or increase context in Settings.".into());
             }
-            return Err(msg.chars().take(400).collect());
+            if left == 0 {
+                return Err("Message exceeds context. Shorten it or increase context in Settings.".into());
+            }
+            limit = limit.min(left);
+            emit(json!({"type":"usage","used":used}));
         }
+        let mut payload = json!({"messages":request.messages,"temperature":request.temperature,"top_p":request.top_p,
+            "stream":true,"stream_options":{"include_usage":true},"max_tokens":limit});
+        if bundled {
+            payload["min_p"] = json!(request.min_p);
+            payload["repeat_penalty"] = json!(request.repeat_penalty);
+            payload["cache_prompt"] = json!(true);
+            payload["timings_per_token"] = json!(true);
+        }
+        if let Some(m) = model {
+            payload["model"] = json!(m);
+        }
+        if let Some(tools) = &request.tools {
+            payload["tools"] = tools.clone();
+            payload["tool_choice"] = json!("auto");
+        }
+        let mut req = agent.post(format!("{base}/chat/completions")).header("Content-Type", "application/json");
+        if !auth.is_empty() {
+            req = req.header("Authorization", auth);
+        }
+        let mut response = req.send(payload.to_string()).map_err(|e| if bundled { format!("Local inference stopped. {e}") } else { format!("Your engine did not answer. {e}") })?;
+        if response.status() == 200 {
+            return read_stream(BufReader::new(response.body_mut().as_reader()), emit);
+        }
+        let body = response.body_mut().read_to_string().unwrap_or_default();
+        let error = serde_json::from_str::<Value>(&body).unwrap_or_default();
+        let msg = error["error"]["message"].as_str().or(error["error"].as_str()).or(error["detail"].as_str()).unwrap_or(if bundled { "Local model rejected this request." } else { "Your engine rejected this request." });
+        if msg.to_lowercase().contains("context") || error["error"]["type"] == "exceed_context_size_error" {
+            if request.compact && !compacted && compact(agent, base, auth, model, &mut request.messages, emit) {
+                compacted = true;
+                continue;
+            }
+            if trim_turn(&mut request.messages) {
+                emit(json!({"type":"trimmed"}));
+                continue;
+            }
+            return Err("This message exceeds the context window. Shorten it or increase context in Settings.".into());
+        }
+        return Err(msg.chars().take(400).collect());
     }
+}
+/// Auto-compaction: replace everything before the latest user turns with a short summary
+/// written by the model itself, so long chats keep their facts instead of losing them.
+fn compact(agent: &ureq::Agent, base: &str, auth: &str, model: Option<&str>, messages: &mut Vec<Message>, emit: &impl Fn(Value)) -> bool {
+    let first = usize::from(messages.first().is_some_and(|m| m["role"] == "system"));
+    // Keep the last two user turns (and everything after them) word for word.
+    let users: Vec<usize> = messages.iter().enumerate().skip(first).filter(|(_, m)| m["role"] == "user").map(|(i, _)| i).collect();
+    let Some(&keep_from) = users.iter().rev().nth(1).or(users.last()) else { return false };
+    if keep_from <= first + 1 {
+        return false;
+    }
+    let text = |m: &Message| match &m["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().map(|p| p["text"].as_str().unwrap_or("[image]")).collect::<Vec<_>>().join(" "),
+        _ => String::new(),
+    };
+    let transcript: String = messages[first..keep_from].iter().filter(|m| m["role"] == "user" || m["role"] == "assistant").map(|m| format!("{}: {}\n\n", m["role"].as_str().unwrap_or(""), text(m))).collect();
+    let transcript: String = transcript.chars().rev().take(24000).collect::<Vec<_>>().into_iter().rev().collect();
+    emit(json!({"type":"compacting"}));
+    let mut body = json!({"messages":[
+        {"role":"system","content":"You compress conversations. Write a concise summary of the conversation below so it can replace it: keep every fact, name, number, decision, code detail, open question and user preference. Use short bullet points. Do not add anything new."},
+        {"role":"user","content":transcript}],"temperature":0.2,"max_tokens":700,"stream":false});
+    if let Some(m) = model {
+        body["model"] = json!(m);
+    }
+    let mut req = agent.post(format!("{base}/chat/completions")).header("Content-Type", "application/json");
+    if !auth.is_empty() {
+        req = req.header("Authorization", auth);
+    }
+    let Ok(mut res) = req.send(body.to_string()) else { return false };
+    if res.status() != 200 {
+        return false;
+    }
+    let Ok(v) = serde_json::from_reader::<_, Value>(res.body_mut().as_reader()) else { return false };
+    let Some(summary) = v["choices"][0]["message"]["content"].as_str().map(str::trim).filter(|s| s.len() > 20) else { return false };
+    let dropped = keep_from - first;
+    messages.splice(first..keep_from, [json!({"role":"system","content":format!("Summary of the earlier part of this conversation:\n{summary}")})]);
+    emit(json!({"type":"compacted","summary":summary,"dropped":dropped}));
+    true
 }
 enum Failure {
     GpuMemory,
@@ -533,6 +641,64 @@ fn valid_config(config: &Config) -> bool {
     (512..=262144).contains(&config.context)
         && (1..=128).contains(&config.threads)
         && ["auto", "f16", "q8_0", "q4_0"].contains(&config.kv.as_str())
+        && config.devices.len() <= 16
+        && config.devices.iter().all(|d| !d.is_empty() && d.len() < 32 && d.bytes().all(|c| c.is_ascii_alphanumeric()))
+        && (config.port == 0 || config.port >= 1024)
+        && config.key.len() <= 128
+        && config.key.bytes().all(|c| c.is_ascii_graphic())
+}
+/// Hosts Mote will talk to: this PC and private networks only, so chats never go online.
+pub fn local_host(url: &str) -> Result<String, String> {
+    let parsed = url::Url::parse(url.trim()).map_err(|_| "Enter a full address such as http://127.0.0.1:11434/v1".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("The address must start with http:// or https://".into());
+    }
+    let ok = match parsed.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80,
+        Some(url::Host::Domain(d)) => {
+            let d = d.to_ascii_lowercase();
+            d == "localhost" || !d.contains('.') || [".local", ".lan", ".home", ".internal", ".home.arpa"].iter().any(|s| d.ends_with(s))
+        }
+        None => false,
+    };
+    if !ok {
+        return Err("Mote only connects to engines on this PC or your local network, so your chats stay offline.".into());
+    }
+    let mut base = parsed.as_str().trim_end_matches('/').to_owned();
+    if !base.ends_with("/v1") {
+        base.push_str("/v1");
+    }
+    Ok(base)
+}
+fn external_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_per_read(Some(Duration::from_secs(600)))
+        .build()
+        .into()
+}
+/// List the models an OpenAI-compatible engine serves.
+pub fn engine_models(url: &str, key: &str) -> Result<Vec<String>, String> {
+    let base = local_host(url)?;
+    let mut req = external_agent().get(format!("{base}/models"));
+    if !key.is_empty() {
+        req = req.header("Authorization", &format!("Bearer {key}"));
+    }
+    let mut res = req.call().map_err(|e| format!("Could not reach the engine. {e}"))?;
+    if res.status() != 200 {
+        return Err(format!("The engine answered with HTTP {}. Check the address and key.", res.status()));
+    }
+    let v: Value = serde_json::from_reader(res.body_mut().as_reader()).map_err(|_| "The engine did not return an OpenAI model list.".to_string())?;
+    let mut ids: Vec<String> = v["data"].as_array().or(v["models"].as_array()).into_iter().flatten()
+        .filter_map(|m| m["id"].as_str().or(m["name"].as_str()).or(m["model"].as_str()).map(str::to_owned))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
 }
 /// Loopback-only HTTP client for the private llama.cpp server.
 fn local_agent() -> ureq::Agent {
@@ -562,12 +728,22 @@ fn trim_turn(messages: &mut Vec<Message>) -> bool {
 }
 fn read_stream(reader: impl BufRead, emit: &impl Fn(Value)) -> Result<(), String> {
     let mut has_text = false;
+    // Tool calls stream as fragments: (id, name, arguments) per index.
+    let mut calls: Vec<(String, String, String)> = vec![];
     for line in reader.lines() {
         let line = line.map_err(|e| e.to_string())?;
         let Some(data) = line.strip_prefix("data:") else {
             continue;
         };
         if data.trim() == "[DONE]" {
+            let list: Vec<Value> = calls.iter().enumerate().filter(|(_, c)| !c.1.is_empty()).map(|(i, (id, name, args))| {
+                let id = if id.is_empty() { format!("call_{i}") } else { id.clone() };
+                json!({"id":id,"type":"function","function":{"name":name,"arguments":if args.trim().is_empty() {"{}"} else {args}}})
+            }).collect();
+            if !list.is_empty() {
+                emit(json!({"type":"toolCalls","calls":list}));
+                return Ok(());
+            }
             return if has_text {
                 Ok(())
             } else {
@@ -596,6 +772,23 @@ fn read_stream(reader: impl BufRead, emit: &impl Fn(Value)) -> Result<(), String
             has_text = true;
             emit(json!({"type":"token","text":content}));
         }
+        for call in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
+            let i = call["index"].as_u64().unwrap_or(calls.len().saturating_sub(1) as u64) as usize;
+            if i >= calls.len() {
+                calls.resize(i + 1, Default::default());
+            }
+            let slot = &mut calls[i];
+            if let Some(id) = call["id"].as_str() {
+                slot.0 = id.into();
+            }
+            if let Some(name) = call["function"]["name"].as_str().filter(|n| !n.is_empty()) {
+                slot.1.push_str(name);
+                emit(json!({"type":"toolDraft","name":slot.1}));
+            }
+            if let Some(args) = call["function"]["arguments"].as_str() {
+                slot.2.push_str(args);
+            }
+        }
         if choice["finish_reason"] == "length" {
             emit(json!({"type":"limit"}))
         }
@@ -623,6 +816,7 @@ mod tests {
                 gpu: false,
                 spec: false,
                 think: false,
+                ..Default::default()
             },
         );
         assert_eq!(result.err().as_deref(), Some(crate::gguf::ADAPTER_NOTICE));
@@ -641,9 +835,9 @@ mod tests {
         let dir = std::env::current_dir().unwrap().join("Mote");
         let engine = Engine::default();
         let request = Request {
-            config: Config { model: PathBuf::from(std::env::var_os("MOTE_TEST_BIG").unwrap()), context: 131072, threads: 4, kv: "q8_0".into(), gpu: true, spec: true, think: false },
+            config: Config { model: PathBuf::from(std::env::var_os("MOTE_TEST_BIG").unwrap()), context: 131072, threads: 4, kv: "q8_0".into(), gpu: true, spec: true, think: false, ..Default::default() },
             messages: vec![json!({"role":"user","content":"What is the capital of France? One word."})],
-            temperature: 0., top_p: 0.95, min_p: 0.05, repeat_penalty: 1.0, limit: 400,
+            temperature: 0., top_p: 0.95, min_p: 0.05, repeat_penalty: 1.0, limit: 400, ..Default::default()
         };
         let (tx, rx) = std::sync::mpsc::channel();
         engine.start(&dir, request, move |v| tx.send(v).unwrap()).unwrap();
@@ -676,9 +870,9 @@ mod tests {
         let dir = std::env::current_dir().unwrap().join("Mote");
         let engine = Engine::default();
         let request = Request {
-            config: Config { model: PathBuf::from(std::env::var_os("MOTE_TEST_VISION").unwrap()), context: 8192, threads: 4, kv: "q8_0".into(), gpu: true, spec: true, think: false },
+            config: Config { model: PathBuf::from(std::env::var_os("MOTE_TEST_VISION").unwrap()), context: 8192, threads: 4, kv: "q8_0".into(), gpu: true, spec: true, think: false, ..Default::default() },
             messages: vec![json!({"role":"user","content":[{"type":"text","text":"Which two colors does this image show? Answer with just the two color names."},{"type":"image_url","image_url":{"url":url}}]})],
-            temperature: 0., top_p: 0.95, min_p: 0.05, repeat_penalty: 1.0, limit: 40,
+            temperature: 0., top_p: 0.95, min_p: 0.05, repeat_penalty: 1.0, limit: 40, ..Default::default()
         };
         let (tx, rx) = std::sync::mpsc::channel();
         engine.start(&dir, request, move |v| tx.send(v).unwrap()).unwrap();
@@ -741,6 +935,7 @@ mod tests {
                     gpu: std::env::var_os("MOTE_TEST_CPU").is_none(),
                     spec: true,
                     think: false,
+                    ..Default::default()
                 },
                 messages: vec![
                     json!({"role":"system","content":"You are a helpful assistant. Give clear, concise answers."}),
@@ -751,6 +946,7 @@ mod tests {
                 min_p: 0.05,
                 repeat_penalty: 1.0,
                 limit: 32,
+                ..Default::default()
             };
             let (tx, rx) = std::sync::mpsc::channel();
             engine
