@@ -190,7 +190,7 @@ let preloading=false;
 // One config for chat, preload and labelling, so they share the loaded model.
 function engineConfig(){
  const {threads,kv,spec,think}=settings;
- return {threads,context:effectiveContext(),kv,gpu:useGpu(),spec,think,model:settings.selected};
+ return {threads,context:effectiveContext(),kv,gpu:useGpu(),spec,think,model:settings.selected,cuda:!!(settings.cuda&&gpuInfo.cuda)};
 }
 function preload(){
  if(loaded||busy||preloading||!settings.preload||!pick()||train.run)return;
@@ -330,6 +330,7 @@ window.receive=e=>{
   }
   chromeUI();paintModes();input.focus();setTimeout(preload,1200);
   if(settings.teach)send('dsLoad',{id:settings.teach});
+  send('gpuInfo');
   if((settings.terms||0)<TERMS_VERSION)showTerms(true);
   if(e.smoke)setTimeout(()=>send('smoke',{ok:!__errs.length,errors:__errs,models:models.length,whisper:whisper.length,katex:!!markdown('$x^2$')}),1500);
   break;

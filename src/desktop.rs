@@ -244,6 +244,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let trainer = crate::train::Trainer::default();
     let yolo = crate::vision::Worker::default();
     let drafts = crate::speech::Drafts::default();
+    let cuda = crate::gpu::Installer::default();
     let vision_data = data.clone();
     let vision = move || crate::vision::Vision::new(&vision_data);
     events.run(move |event, _, flow| {
@@ -696,6 +697,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     if let Err(e) = result {
                         output(&proxy, json!({"type":"spTrainDone","error":e}));
+                    }
+                }
+                "gpuInfo" => {
+                    let (p, d) = (proxy.clone(), dir.clone());
+                    thread::spawn(move || output(&p, crate::gpu::status(&d)));
+                }
+                "cudaInstall" if !online => output(&proxy, json!({"type":"cudaDone","error":OFFLINE})),
+                "cudaInstall" => {
+                    let p = proxy.clone();
+                    if let Err(e) = cuda.start(dir.clone(), move |v| output(&p, v)) {
+                        output(&proxy, json!({"type":"cudaDone","error":e}));
                     }
                 }
                 "whisperList" => output(&proxy, json!({"type":"whisperModels","models":voice::models(&dir)})),

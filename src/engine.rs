@@ -43,6 +43,9 @@ pub struct Config {
     pub port: u16,
     #[serde(default)]
     pub key: String,
+    /// Use the optional NVIDIA CUDA build of llama.cpp when it is installed.
+    #[serde(default)]
+    pub cuda: bool,
 }
 /// An OpenAI-compatible engine the user runs themselves (Ollama, vLLM, LM Studio, a router...).
 /// Mote only talks to engines on this PC or the local network.
@@ -103,6 +106,8 @@ struct Plan {
     cpu: bool,
     context: u32,
     plain: bool,
+    /// Use the bundled Vulkan build even when the CUDA build is installed.
+    vulkan: bool,
 }
 impl Drop for Server {
     fn drop(&mut self) {
@@ -112,11 +117,15 @@ impl Drop for Server {
 }
 
 fn spawn(dir: &Path, config: Config) -> Result<Server, String> {
-    let plan = Plan { cpu: !config.gpu, context: config.context, plain: false };
+    let plan = Plan { cpu: !config.gpu, context: config.context, plain: false, vulkan: !config.cuda };
     spawn_with(dir, config, plan)
 }
+fn uses_cuda(dir: &Path, plan: &Plan) -> bool {
+    !plan.vulkan && !plan.cpu && crate::gpu::ready(dir)
+}
 fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> {
-    let bin = sys::exe(&dir.join("runtime"), "llama-server");
+    let cuda = uses_cuda(dir, &plan);
+    let bin = if cuda { sys::exe(&crate::gpu::dir(dir), "llama-server") } else { sys::exe(&dir.join("runtime"), "llama-server") };
     if !bin.is_file() {
         return Err("Runtime missing. Keep the runtime folder beside the Mote app.".into());
     }
@@ -167,10 +176,11 @@ fn spawn_with(dir: &Path, config: Config, plan: Plan) -> Result<Server, String> 
     let cache_mib = (crate::sys::memory().1 / (8 << 20)).clamp(256, 4096);
     if plan.cpu {
         command.args(["-dev", "none"]);
-    } else if !config.devices.is_empty() {
+    } else if config.devices.iter().any(|d| d.starts_with("CUDA") == cuda) {
         // Use the chosen GPUs; with several, llama.cpp splits the layers between them.
-        command.arg("-dev").arg(config.devices.join(","));
-        if config.devices.len() > 1 {
+        let chosen: Vec<&str> = config.devices.iter().filter(|d| d.starts_with("CUDA") == cuda).map(String::as_str).collect();
+        command.arg("-dev").arg(chosen.join(","));
+        if chosen.len() > 1 {
             command.args(["--split-mode", "layer"]);
         }
     }
@@ -357,6 +367,11 @@ impl Engine {
                 let (config, mut plan) = (server.config.clone(), server.plan);
                 let failure = diagnose(&log);
                 match failure {
+                    // The CUDA build failed for a reason other than memory: use the Vulkan build.
+                    Failure::Other(_) if uses_cuda(dir, &plan) => {
+                        plan.vulkan = true;
+                        emit(json!({"type":"fallback","text":"The CUDA engine could not load this model, so Mote uses Vulkan."}));
+                    }
                     Failure::GpuMemory if !plan.cpu => {
                         plan.cpu = true;
                         emit(json!({"type":"fallback","cpu":true,"model":config.model,"text":"Not enough GPU memory for this model, so it runs on the CPU."}));

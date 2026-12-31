@@ -43,8 +43,17 @@ function setting(key,title,help,values){
  const label=(ddValues[key].find(([v])=>v===value)||ddValues[key][0]||['',''])[1];
  return `<div class="pref"><span>${title}<small>${help}</small></span><button class="select-btn" data-action="dd" data-key="${key}" aria-haspopup="listbox" aria-expanded="false"><span>${esc(label)}</span>${icon('down')}</button></div>`;
 }
+// Optional NVIDIA CUDA engine: shown only when an NVIDIA GPU is found.
+let gpuInfo={nvidia:null,cuda:false,size:0},cudaJob=null;
+function cudaCard(){
+ const n=gpuInfo.nvidia;if(!n)return '';
+ if(cudaJob)return '<div class="pref"><i class="spinner"></i><span>Installing the CUDA engine<small>'+esc(cudaJob.text||'Starting')+'</small></span></div>';
+ if(gpuInfo.cuda)return setting('cuda','NVIDIA CUDA engine','Runs models with CUDA on your '+esc(n.name)+' ('+fmtSize(n.vram)+'). Usually faster than Vulkan on NVIDIA, especially for long prompts. Mote falls back to Vulkan if a model will not load.','toggle');
+ if(!n.supported)return '<div class="pref warn"><i class="tile">'+icon('alert')+'</i><span>'+esc(n.name)+' found<small>The CUDA engine needs NVIDIA driver 528 or newer (you have '+esc(n.driver)+'). Update the driver to use it; Vulkan works meanwhile.</small></span></div>';
+ return '<div class="pref"><i class="tile">'+icon('zap')+'</i><span>Faster engine for your '+esc(n.name)+'<small>Download llama.cpp built for NVIDIA CUDA ('+fmtSize(gpuInfo.size)+', once). It is usually faster than the built-in Vulkan engine on NVIDIA GPUs, especially for long prompts.</small></span><button class="primary" data-action="cudaInstall">'+icon('download')+' Get CUDA engine</button></div>';
+}
 function applySetting(key,value){
- const restart=['context','threads','kv','gpu','spec','think'];
+ const restart=['context','threads','kv','gpu','spec','think','cuda'];
  if(busy&&restart.includes(key)){openSettings();return toast('Wait for the reply to finish.')}
  if(restart.includes(key))release();
  if(key==='offline'){setOnline(!value);openSettings();return}
@@ -64,7 +73,7 @@ function openSettings(){
  }else if(group==='Inference'){
   const cap=pick()?.context;
   const gpu=devices[0];
-  content=setting('gpu','GPU acceleration',gpu?esc(gpu.name)+' · '+fmtSize(gpu.total)+'. Layers that do not fit stay in RAM automatically.':'No Vulkan GPU detected. Mote will use the CPU.','toggle')+
+  content=cudaCard()+setting('gpu','GPU acceleration',gpu?esc(gpu.name)+' · '+fmtSize(gpu.total)+'. Layers that do not fit stay in RAM automatically.':'No Vulkan GPU detected. Mote will use the CPU.','toggle')+
   setting('context','Context window',cap?'This model is capped at '+cap.toLocaleString()+' tokens. Larger windows need more memory; compress the KV cache to fit more.':'Limited by your model and available memory.',[2,4,8,16,32,64,128,256].map(n=>[n*1024,n+'K tokens']))+
   setting('kv','KV cache','Compressing the cache fits 2-4x longer chats in the same memory.',[['auto','Automatic · recommended'],['f16','Full precision · fastest'],['q8_0','8-bit · half the memory'],['q4_0','4-bit · longest context']])+
   setting('preload','Keep model ready','Load the model when Mote opens or when you start typing, so replies start instantly.','toggle')+
@@ -199,6 +208,12 @@ function pageEvent(e){
  switch(e.type){
  case 'memory':available=e.available;return false;
  case 'devices':devices=e.devices||[];if(page==='settings')openSettings();return true;
+ case 'gpuInfo':gpuInfo=e;if(e.cuda&&settings.cuda===undefined){settings.cuda=true;save()}if(page==='settings')openSettings();return true;
+ case 'cudaProgress':cudaJob={text:e.text};{const el=panel.querySelector('.pref .spinner+span small');if(el&&page==='settings')el.textContent=e.text;else if(page==='settings')openSettings()}return true;
+ case 'cudaDone':
+  cudaJob=null;if(settings.autoOfflineCuda){settings.autoOfflineCuda=false;setOnline(false)}
+  if(e.error)toast(e.error);else{gpuInfo.cuda=!!e.cuda;settings.cuda=true;save();release();toast('CUDA engine installed. Models now run with CUDA.')}
+  if(page==='settings')openSettings();return true;
  case 'window':{
   const el=$('#win [data-action=maximize]');el.innerHTML=icon(e.max?'restore':'max');el.title=e.max?'Restore':'Maximize';return true;
  }
@@ -235,6 +250,7 @@ Object.assign(actions,{
  confirmPack:()=>{const [k,id]=popup.slice(5).split('/');dismiss();settings.autoOffline=true;setOnline(true);getPack(k,id)},
  usePack:(_,el)=>{dismiss();const f=PACK_FILES.vision[el.dataset.key][0].file.replace(/\.gguf$/i,'');const m=models.find(x=>x.name===f);if(m){choose(m.path);toast(pretty(m)+' selected')}},installed:()=>{tab='On this PC';openLibrary()},
  group:n=>{group=groups[n];openSettings();panel.scrollTop=0},
+ cudaInstall:()=>{if(cudaJob)return;cudaJob={text:'Starting'};if(!settings.online){settings.autoOfflineCuda=true;setOnline(true)}send('cudaInstall');openSettings()},
  chooseTheme:n=>{settings.theme=['light','dark','system'][n];save();applyStyle();openSettings()},
  theme:()=>{settings.theme=isDark()?'light':'dark';save();applyStyle();if(page==='settings')openSettings()},
  resetSettings:()=>{if(busy)return toast('Wait for the reply to finish.');release();settings={...defaults,selected:settings.selected};save();chromeUI();openSettings()},

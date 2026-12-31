@@ -274,7 +274,7 @@ pub struct Worker {
     cancel: Arc<AtomicBool>,
     busy: Arc<AtomicBool>,
 }
-fn download(url: &str, to: &Path, sha: Option<&str>, emit: &impl Fn(Value), label: &str) -> Result<(), String> {
+pub fn download(url: &str, to: &Path, sha: Option<&str>, emit: &impl Fn(Value), label: &str) -> Result<(), String> {
     let mut res = crate::hub::client().get(url).call().map_err(|e| format!("Download failed. {e}"))?;
     let total = res.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     let mut reader = res.body_mut().as_reader();

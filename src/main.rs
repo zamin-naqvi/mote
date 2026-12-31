@@ -2,6 +2,7 @@
 mod desktop;
 mod engine;
 mod gguf;
+mod gpu;
 mod hub;
 mod knowledge;
 mod media;
