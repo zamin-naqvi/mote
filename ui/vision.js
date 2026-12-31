@@ -199,7 +199,7 @@ function visEvent(e){
  case 'vSet':if(e.data&&e.id===vis.wantOpen){vis.wantOpen='';vis.id=e.id;vis.set={classes:[],images:[],...e.data};vis.set.thumbs=e.data.thumbs||[];vis.view='set';vis.filter='all';vis.done=null;vis.job.name='';paintVision()}return true;
  case 'vImage':if(e.data){vis.img[e.file]=e.data;const keys=Object.keys(vis.img);if(keys.length>12)delete vis.img[keys[0]];if(vis.view==='label'&&vis.set?.images[vis.cur]?.file===e.file)paintVision()}return true;
  case 'vAdded':if(e.error)toast(e.error);return true;
- case 'vSetupProgress':vis.setup={running:true,text:e.text};if(page==='training'&&train.tab===VIS_TAB){const el=panel.querySelector('.pref .spinner+span small');if(el&&vis.view!=='label')el.textContent=e.text;else paintVision()}return true;
+ case 'vSetupProgress':if(sp.setup?.running&&!vis.setup?.running){spEvent(e);return true}vis.setup={running:true,text:e.text};if(page==='training'&&train.tab===VIS_TAB){const el=panel.querySelector('.pref .spinner+span small');if(el&&vis.view!=='label')el.textContent=e.text;else paintVision()}return true;
  case 'vSetupDone':
   vis.setup=e.error?{error:e.error}:null;vis.ready=!!e.ready;
   if(vis.autoOffline){vis.autoOffline=false;setOnline(false)}

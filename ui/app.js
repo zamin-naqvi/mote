@@ -307,7 +307,7 @@ input.addEventListener('paste',e=>{
  files.forEach(f=>{const r=new FileReader();r.onload=()=>addImage(f.name||'Pasted image',r.result);r.readAsDataURL(f)});
 });
 window.receive=e=>{
- if(trainEvent(e)||visEvent(e)||studioEvent(e)||pageEvent(e)||voiceEvent(e))return;
+ if(trainEvent(e)||visEvent(e)||spEvent(e)||studioEvent(e)||pageEvent(e)||voiceEvent(e))return;
  if(e.id!=null&&(e.id!==seq||!busy))return;
  switch(e.type){
  case 'init':

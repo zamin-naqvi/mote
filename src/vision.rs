@@ -62,7 +62,7 @@ impl Vision {
         self.root.join("models")
     }
     /// The venv's own launcher, used only while installing packages.
-    fn venv_python(&self) -> PathBuf {
+    pub fn venv_python(&self) -> PathBuf {
         let env = self.tools().join("env");
         if cfg!(windows) { env.join("Scripts").join("python.exe") } else { env.join("bin").join("python") }
     }
@@ -355,6 +355,10 @@ impl Worker {
         }
     }
     fn python(&self, v: &Vision, args: &Value) -> Command {
+        self.python_net(v, args, false)
+    }
+    /// `online` is only used to download base models during setup.
+    fn python_net(&self, v: &Vision, args: &Value, online: bool) -> Command {
         let mut cmd = Command::new(v.python());
         cmd.env("PYTHONPATH", v.site_packages()).env("PYTHONNOUSERSITE", "1");
         let work = v.tools().join("work");
@@ -363,10 +367,78 @@ impl Worker {
         cmd.current_dir(&work).args(["-s", "-u"]).arg(v.tools().join("worker.py")).arg(args.to_string())
             .env("PYTHONIOENCODING", "utf-8").env("PYTHONUNBUFFERED", "1").env("YOLO_OFFLINE", "True")
             .env("YOLO_CONFIG_DIR", v.tools().join("config")).env("YOLO_VERBOSE", "False")
-            // Nothing in the worker should reach the internet.
-            .env("HTTP_PROXY", "http://127.0.0.1:9").env("HTTPS_PROXY", "http://127.0.0.1:9").env("NO_PROXY", "")
+            .env("HF_HUB_DISABLE_TELEMETRY", "1").env("HF_HOME", v.tools().join("hf")).env("TOKENIZERS_PARALLELISM", "false")
             .env_remove("PYTHONHOME").env_remove("VIRTUAL_ENV");
+        if online {
+            cmd.env_remove("HTTP_PROXY").env_remove("HTTPS_PROXY");
+        } else {
+            // Nothing in the worker should reach the internet.
+            cmd.env("HTTP_PROXY", "http://127.0.0.1:9").env("HTTPS_PROXY", "http://127.0.0.1:9").env("NO_PROXY", "")
+                .env("HF_HUB_OFFLINE", "1").env("TRANSFORMERS_OFFLINE", "1");
+        }
         cmd
+    }
+    /// Speech add-on: YOLO's Python plus Transformers, and the chosen Whisper base model.
+    pub fn speech_setup(&self, v: Vision, speech: crate::speech::Speech, size: String, emit: impl Fn(Value) + Send + 'static) -> Result<(), String> {
+        let repo = crate::speech::BASES.iter().find(|b| b.0 == size).map(|b| b.1).ok_or("Unknown Whisper size")?;
+        self.begin()?;
+        let me = self.clone();
+        thread::spawn(move || {
+            let r = (|| -> Result<(), String> {
+                if !v.ready() {
+                    me.do_setup(&v, &emit)?;
+                }
+                let marker = v.tools().join("speech-ready");
+                if !marker.is_file() {
+                    emit(json!({"type":"vSetupProgress","text":"Installing Transformers for speech training"}));
+                    let mut cmd = Command::new(crate::sys::exe(&v.tools().join("uv"), "uv"));
+                    cmd.env("UV_CACHE_DIR", v.tools().join("cache")).env("UV_NO_PROGRESS", "1").env_remove("VIRTUAL_ENV")
+                        .args(["pip", "install", "--python"]).arg(v.python()).arg("--target").arg(v.site_packages()).args(["transformers>=4.44,<5", "huggingface_hub", "safetensors"]);
+                    me.run(cmd, &mut |l| if !l.trim().is_empty() { emit(json!({"type":"vSetupProgress","text":format!("Installing · {}", l.trim().chars().take(120).collect::<String>())})) })?;
+                    let _ = fs::remove_dir_all(v.tools().join("cache"));
+                    fs::write(&marker, "1").map_err(|e| e.to_string())?;
+                }
+                if !speech.base_ready(&size) {
+                    emit(json!({"type":"vSetupProgress","text":format!("Downloading {repo} from Hugging Face")}));
+                    let dir = speech.base_dir(&size);
+                    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                    let cmd = me.python_net(&v, &json!({"task":"asr_fetch","repo":repo,"dir":dir}), true);
+                    me.run(cmd, &mut |_| {})?;
+                    if !speech.base_ready(&size) {
+                        return Err("The Whisper download is incomplete. Try again.".into());
+                    }
+                }
+                Ok(())
+            })();
+            me.busy.store(false, Ordering::SeqCst);
+            emit(json!({"type":"spSetupDone","error":r.err(),"size":size}));
+        });
+        Ok(())
+    }
+    pub fn speech_ready(&self, v: &Vision) -> bool {
+        v.ready() && v.tools().join("speech-ready").is_file()
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn speech_train(&self, v: Vision, base: PathBuf, lang: String, clips: Vec<Value>, epochs: u32, lr: f64, freeze: bool, out: PathBuf, emit: impl Fn(Value) + Send + 'static) -> Result<(), String> {
+        if !self.speech_ready(&v) {
+            return Err("Set up speech training first.".into());
+        }
+        let work = v.root.join("runs").join("speech");
+        let _ = fs::remove_dir_all(&work);
+        let args = json!({"task":"asr_train","base":base,"lang":lang,"clips":clips,"epochs":epochs,"lr":lr,"batch":8,"freeze_encoder":freeze,"out":work});
+        self.task(v, args, "spTrain", emit, move |v, events| {
+            let model = v.root.join("runs").join("speech").join("model.bin");
+            if !model.is_file() {
+                return Err("Training finished without a model file.".into());
+            }
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            fs::copy(&model, &out).map_err(|e| e.to_string())?;
+            let _ = fs::remove_dir_all(v.root.join("runs").join("speech"));
+            let result = events.iter().rev().find(|e| e["type"] == "result").cloned().unwrap_or_default();
+            Ok(json!({"path":out,"before":result["before"],"after":result["after"],"examples":result["examples"]}))
+        })
     }
     /// Install uv, a private Python, PyTorch (CPU) and Ultralytics, then check an offline export.
     pub fn setup(&self, v: Vision, emit: impl Fn(Value) + Send + 'static) -> Result<(), String> {
@@ -411,7 +483,7 @@ impl Worker {
         emit(json!({"type":"vSetupProgress","text":"Installing PyTorch and YOLO (about 1 GB, this takes a few minutes)"}));
         let mut cmd = Command::new(&uv);
         uv_env(&mut cmd);
-        cmd.args(["pip", "install", "--python"]).arg(v.venv_python()).args(PACKAGES).args(["--extra-index-url", "https://download.pytorch.org/whl/cpu"]);
+        cmd.args(["pip", "install", "--python"]).arg(v.python()).arg("--target").arg(v.site_packages()).args(PACKAGES).args(["--extra-index-url", "https://download.pytorch.org/whl/cpu"]);
         self.run(cmd, &mut |l| {
             let l = l.trim();
             if !l.is_empty() {

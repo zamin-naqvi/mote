@@ -16,7 +16,7 @@ Mote stores the following only on your PC, in `%LOCALAPPDATA%\Mote` and in the `
 - Chat history, including attached files and images. Temporary chats are not saved.
 - Settings and your download queue.
 - Images and audio you generate (`%LOCALAPPDATA%\Mote\images` and `audio`).
-- Training datasets, image datasets, labels and the models you train (`%LOCALAPPDATA%\Mote\datasets` and `vision`).
+- Training datasets, image datasets, labels and the models you train (`%LOCALAPPDATA%\Mote\datasets`, `vision` and `speech`). Speech datasets keep your recordings as WAV files until you delete them.
 - Models you download or open.
 
 Chat history is stored as plain, unencrypted files. Anyone with access to your Windows account can read them. You can delete chats in the app, or delete the folders above at any time. Uninstalling Mote asks whether to keep downloaded models.
@@ -33,7 +33,7 @@ If you turn off Offline mode to browse or download models, Mote connects to:
 
 - **Hugging Face** (`huggingface.co`) to search and download models.
 - **GitHub** (`github.com`) to download voice packs from the sherpa-onnx project.
-- Only if you press **Set up** for YOLO in Training: **GitHub** (`github.com`) for the uv installer, a Python build and the YOLOv8n weights, **PyPI** (`pypi.org`, `files.pythonhosted.org`) and **PyTorch** (`download.pytorch.org`) for Python packages. This happens once. Afterwards YOLO runs with its update checks and analytics turned off and with network access blocked.
+- Only if you press **Set up** for YOLO in Training: **GitHub** (`github.com`) for the uv installer, a Python build and the YOLOv8n weights, **PyPI** (`pypi.org`, `files.pythonhosted.org`) and **PyTorch** (`download.pytorch.org`) for Python packages. Setting up speech training also downloads Transformers from PyPI and the Whisper Tiny or Base model from **Hugging Face** (`huggingface.co`). This happens once. Afterwards YOLO and Whisper training run with its update checks and analytics turned off and with network access blocked.
 
 These services see your IP address and which files you request, like any download, under their own privacy policies. Mote sends nothing else. When a download started from an offline prompt finishes, Mote turns Offline mode back on.
 

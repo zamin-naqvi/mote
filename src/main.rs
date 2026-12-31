@@ -5,6 +5,7 @@ mod gguf;
 mod hub;
 mod knowledge;
 mod media;
+mod speech;
 mod sys;
 mod tools;
 mod train;

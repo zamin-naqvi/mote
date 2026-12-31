@@ -28,6 +28,9 @@ Pressing **Set up** for YOLO in Training downloads these into Mote's data folder
 | [PyTorch](https://pytorch.org) (CPU) and torchvision | Used by YOLO | BSD-3-Clause |
 | [uv](https://github.com/astral-sh/uv) and a [python-build-standalone](https://github.com/astral-sh/python-build-standalone) Python 3.12 | Installs and runs YOLO | MIT / Apache 2.0, PSF |
 | ONNX, onnxslim, ONNX Runtime | ONNX export | Apache 2.0 / MIT |
+| [Hugging Face Transformers](https://github.com/huggingface/transformers) and huggingface_hub | Speech training | Apache 2.0 |
+| OpenAI Whisper Tiny and Base weights | Speech training base models | MIT |
+| Whisper to ggml conversion, adapted from whisper.cpp's `convert-h5-to-ggml.py` | Saving trained speech models | MIT |
 
 Models you train with YOLO are subject to the AGPL-3.0 terms of Ultralytics unless you have a commercial license from Ultralytics.
 

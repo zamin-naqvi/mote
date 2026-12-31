@@ -173,6 +173,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("/*STUDIO*/", include_str!("../ui/studio.js"))
         .replace("/*TRAIN*/", include_str!("../ui/train.js"))
         .replace("/*VISION*/", include_str!("../ui/vision.js"))
+        .replace("/*SPEECH*/", include_str!("../ui/speech.js"))
         .replace("/*LEGAL*/", include_str!("../ui/legal.js"))
         .replace("/*LEGALDATA*/", &format!("const LEGAL={};", json!({"privacy":include_str!("../PRIVACY.md"),"terms":include_str!("../TERMS.md"),"notices":include_str!("../THIRD_PARTY_NOTICES.md")})))
         .replace("/*URBANIST*/", include_str!("../ui/vendor/urbanist.css"))
@@ -215,6 +216,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let datasets_dir = data.join("datasets");
     let trainer = crate::train::Trainer::default();
     let yolo = crate::vision::Worker::default();
+    let drafts = crate::speech::Drafts::default();
     let vision_data = data.clone();
     let vision = move || crate::vision::Vision::new(&vision_data);
     events.run(move |event, _, flow| {
@@ -238,8 +240,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 output(&proxy, json!({"type":"window","max":window.is_maximized()}));
             }
             Event::UserEvent(Action::Output(v)) => {
-                if v["type"] == "voiceEnd" {
+                if v["type"] == "voiceEnd" || v["type"] == "spRecorded" {
                     voice.finish();
+                }
+                if v["type"] == "spTrainDone" && v["path"].is_string() {
+                    output(&proxy, json!({"type":"whisperModels","models":voice::models(&dir)}));
                 }
                 if v["type"] == "trainDone" && v["path"].is_string() {
                     models = scan(&dir, &extra);
@@ -368,6 +373,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         language,
                         threads: thread::available_parallelism().map_or(4, usize::from).min(8),
                         silence_ms: v["silence"].as_u64().unwrap_or(1300).clamp(500, 5000),
+                        ..Default::default()
                     };
                     if let Err(e) = voice.start(dir.clone(), data.clone(), options, move |v| output(&p, v)) {
                         output(&proxy, json!({"type":"voiceEnd","error":e}));
@@ -560,6 +566,112 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     output(&proxy, json!({"type":"vStatus","ready":v.ready(),"busy":yolo.busy(),"sets":v.list(),"models":v.trained()}));
                 }
                 "vCancel" => yolo.cancel(),
+                "spStatus" => {
+                    let sp = crate::speech::Speech::new(&data);
+                    let bases: Vec<Value> = crate::speech::BASES.iter().map(|b| json!({"size":b.0,"label":b.2,"ready":sp.base_ready(b.0)})).collect();
+                    output(&proxy, json!({"type":"spStatus","ready":yolo.speech_ready(&vision()),"bases":bases,"sets":sp.list(),"busy":yolo.busy()}));
+                }
+                "spSetup" if !online => output(&proxy, json!({"type":"spSetupDone","error":OFFLINE})),
+                "spSetup" => {
+                    let p = proxy.clone();
+                    let size = v["size"].as_str().unwrap_or("tiny").to_owned();
+                    if let Err(e) = yolo.speech_setup(vision(), crate::speech::Speech::new(&data), size, move |v| output(&p, v)) {
+                        output(&proxy, json!({"type":"spSetupDone","error":e}));
+                    }
+                }
+                "spLoad" => {
+                    let id = v["id"].as_str().unwrap_or_default();
+                    output(&proxy, json!({"type":"spSet","id":id,"data":crate::speech::Speech::new(&data).load(id)}));
+                }
+                "spSave" => {
+                    if let Err(e) = crate::speech::Speech::new(&data).save(v["id"].as_str().unwrap_or_default(), &v["data"]) {
+                        notice(&proxy, format!("Could not save the dataset. {e}"));
+                    }
+                }
+                "spRemove" => {
+                    let sp = crate::speech::Speech::new(&data);
+                    sp.remove(v["id"].as_str().unwrap_or_default());
+                    output(&proxy, json!({"type":"spSets","sets":sp.list()}));
+                }
+                "spAdd" => {
+                    let s = |k: &str| v[k].as_str().unwrap_or_default();
+                    let r = crate::speech::Speech::new(&data).add_clip(s("id"), s("file"), s("data"));
+                    if let Err(e) = r {
+                        notice(&proxy, e);
+                    }
+                }
+                "spRemoveClip" => crate::speech::Speech::new(&data).remove_clip(v["id"].as_str().unwrap_or_default(), v["file"].as_str().unwrap_or_default()),
+                "spAudio" => {
+                    let s = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
+                    let (p, root, id, file) = (proxy.clone(), data.clone(), s("id"), s("file"));
+                    thread::spawn(move || output(&p, json!({"type":"spAudio","file":file,"data":crate::speech::Speech::new(&root).clip_url(&id, &file)})));
+                }
+                "spDraft" => {
+                    let sp = crate::speech::Speech::new(&data);
+                    let id = v["id"].as_str().unwrap_or_default();
+                    let clips: Vec<(String, PathBuf)> = v["files"].as_array().into_iter().flatten().filter_map(|f| {
+                        let f = f.as_str()?;
+                        Some((f.to_owned(), sp.clip_path(id, f).filter(|p| p.is_file())?))
+                    }).collect();
+                    let whisper = voice::models(&dir);
+                    let model = v["model"].as_str().and_then(|m| whisper.iter().find(|w| w["path"] == m)).or(whisper.last()).and_then(|w| w["path"].as_str()).map(PathBuf::from).unwrap_or_default();
+                    let options = voice::Options { model, language: v["lang"].as_str().filter(|l| l.len() <= 5).unwrap_or("en").to_owned(), threads: thread::available_parallelism().map_or(4, usize::from).min(8), ..Default::default() };
+                    let p = proxy.clone();
+                    if let Err(e) = drafts.start(dir.clone(), clips, options, move |v| output(&p, v)) {
+                        output(&proxy, json!({"type":"spDraftDone","error":e}));
+                    }
+                }
+                "spDraftCancel" => drafts.cancel(),
+                "spRecord" => {
+                    let sp = crate::speech::Speech::new(&data);
+                    let (id, file) = (v["id"].as_str().unwrap_or_default().to_owned(), v["file"].as_str().unwrap_or_default().to_owned());
+                    let Some(keep) = sp.clip_path(&id, &file) else { return };
+                    let _ = fs::create_dir_all(keep.parent().unwrap());
+                    let whisper = voice::models(&dir);
+                    let model = whisper.last().and_then(|w| w["path"].as_str()).map(PathBuf::from).unwrap_or_default();
+                    let options = voice::Options { model, language: v["lang"].as_str().filter(|l| l.len() <= 5).unwrap_or("en").to_owned(), threads: thread::available_parallelism().map_or(4, usize::from).min(8), silence_ms: 2500, keep: Some(keep), max_seconds: 29 };
+                    let p = proxy.clone();
+                    let result = voice.start(dir.clone(), data.clone(), options, move |mut v| {
+                        let t = match v["type"].as_str() { Some("voiceEnd") => "spRecorded", Some("voiceLevel") => "spLevel", Some("voiceState") => "spState", _ => "spOther" };
+                        v["type"] = json!(t);
+                        v["file"] = json!(file);
+                        output(&p, v)
+                    });
+                    if let Err(e) = result {
+                        output(&proxy, json!({"type":"spRecorded","error":e}));
+                    }
+                }
+                "spTrain" => {
+                    let sp = crate::speech::Speech::new(&data);
+                    let id = v["id"].as_str().unwrap_or_default();
+                    let size = v["size"].as_str().unwrap_or("tiny");
+                    let meta = sp.load(id).unwrap_or_default();
+                    let clips: Vec<Value> = meta["clips"].as_array().into_iter().flatten().filter_map(|c| {
+                        let text = c["text"].as_str().filter(|t| !t.trim().is_empty())?;
+                        let path = sp.clip_path(id, c["file"].as_str()?).filter(|p| p.is_file())?;
+                        Some(json!({"wav":path,"text":text}))
+                    }).collect();
+                    let name = crate::vision::clean_name(v["name"].as_str().unwrap_or("my-voice"));
+                    let mut out = dir.join("models/whisper").join(format!("ggml-{name}.bin"));
+                    let mut n = 2;
+                    while out.exists() {
+                        out = dir.join("models/whisper").join(format!("ggml-{name}-{n}.bin"));
+                        n += 1;
+                    }
+                    let p = proxy.clone();
+                    let result = if clips.len() < 4 {
+                        Err("Transcribe at least 4 clips first. An hour of speech gives clear gains.".to_string())
+                    } else if !sp.base_ready(size) {
+                        Err("Download the Whisper base model first.".to_string())
+                    } else {
+                        yolo.speech_train(vision(), sp.base_dir(size), meta["lang"].as_str().unwrap_or("en").to_owned(), clips, v["epochs"].as_u64().unwrap_or(5).clamp(1, 50) as u32,
+                            v["lr"].as_f64().unwrap_or(1e-5).clamp(1e-7, 1e-3), v["freeze"] == true, out, move |v| output(&p, v))
+                    };
+                    if let Err(e) = result {
+                        output(&proxy, json!({"type":"spTrainDone","error":e}));
+                    }
+                }
+                "whisperList" => output(&proxy, json!({"type":"whisperModels","models":voice::models(&dir)})),
                 "voiceStop" => voice.stop(),
                 "voiceCancel" => voice.cancel(),
                 "export" => {

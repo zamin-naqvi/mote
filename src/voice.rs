@@ -19,12 +19,17 @@ use std::{
 const RATE: u32 = 16_000;
 const MAX_SECONDS: u64 = 90;
 
+#[derive(Default)]
 pub struct Options {
     pub model: PathBuf,
     pub language: String,
     pub threads: usize,
     /// Stop automatically after this much silence following speech.
     pub silence_ms: u64,
+    /// Keep the recording at this path (speech datasets) instead of deleting it.
+    pub keep: Option<PathBuf>,
+    /// Longest recording in seconds; 0 uses the default.
+    pub max_seconds: u64,
 }
 
 struct Capture {
@@ -267,7 +272,7 @@ fn record(
             drop(stream);
             return Err("Didn't hear anything. Check your microphone.".into());
         }
-        if start.elapsed() > Duration::from_secs(MAX_SECONDS) {
+        if start.elapsed() > Duration::from_secs(if options.max_seconds > 0 { options.max_seconds } else { MAX_SECONDS }) {
             break;
         }
     }
@@ -283,10 +288,14 @@ fn record(
     let mut pcm = resample(&audio, rate);
     // Whisper needs at least one second of audio.
     pcm.resize(pcm.len().max(RATE as usize + RATE as usize / 4), 0.0);
-    let wav = scratch.join(format!("voice-{}.wav", std::process::id()));
+    let wav = options.keep.clone().unwrap_or_else(|| scratch.join(format!("voice-{}.wav", std::process::id())));
     write_wav(&wav, &pcm).map_err(|e| e.to_string())?;
     let text = transcribe(dir, &wav, options);
-    let _ = std::fs::remove_file(&wav);
+    if options.keep.is_none() {
+        let _ = std::fs::remove_file(&wav);
+    } else if cancel.load(Relaxed) {
+        let _ = std::fs::remove_file(&wav);
+    }
     if cancel.load(Relaxed) {
         return Ok(None);
     }
@@ -344,6 +353,7 @@ mod tests {
                 language: "en".into(),
                 threads: 4,
                 silence_ms: 1200,
+                ..Default::default()
             },
         )
         .unwrap();

@@ -1,10 +1,19 @@
 Private AI that runs entirely on your PC, now for **Windows and Linux**.
 
 ### Download
-- **Windows 10/11:** `Mote-Setup-0.5.0-x64.exe` (installer, no admin rights needed) or the portable zip.
+- **Windows 10/11:** `Mote-Setup-0.5.1-x64.exe` (installer, no admin rights needed) or the portable zip.
 - **Linux x86-64:** `Mote-0.4.1-linux-x64.tar.gz (from the 0.4.1 release)`. Unpack it, then run `./install.sh` to add Mote to your app menu, or run `./mote` directly. It needs WebKitGTK 4.1 and GTK 3, which most desktops already have (Ubuntu 24.04+, Debian 13, Fedora 40+). On Ubuntu: `sudo apt install libwebkit2gtk-4.1-0`.
 
 No chat model is included. Open **Model library** to download one, or drag in a `.gguf` file.
+
+### New in 0.5.1
+- **Speech training.** A new Speech tab in Training makes a small speech model that knows your voice:
+  - Record clips with your microphone, or add audio and video files. Long files are split into clips of up to 30 seconds at pauses.
+  - Draft transcripts with Whisper on your PC, then correct them.
+  - Fine-tune Whisper Tiny (75 MB) or Base (148 MB). Mote tests clips it did not train on before and after, and shows the word error rate. In our test with invented names it fell from 25% to 2.3%.
+  - The trained model is saved for whisper.cpp and can be used for voice input with one click.
+  - One-time setup: about 200 MB on top of the YOLO tools (Transformers and Whisper Tiny).
+- Fixed: Mote now finds its Python tools after the data folder is moved.
 
 ### New in 0.5.0
 - **Training.** A new page to teach models with your own data, all on your PC:
