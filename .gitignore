@@ -5,3 +5,5 @@
 *.gguf
 *.bin
 *.log
+
+__pycache__/

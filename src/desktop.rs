@@ -113,6 +113,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let data = crate::sys::data_dir().ok_or("Could not find a folder for Mote's data")?;
     fs::create_dir_all(&data)?;
+    #[cfg(target_os = "macos")]
+    if dir.ends_with("Contents/MacOS") {
+        dir = crate::sys::mac_home(&dir.parent().unwrap().join("Resources"))?;
+    }
     let history = data.join("workspace.json");
     let index = data.join("library.json");
     let mut extra: Vec<PathBuf> = fs::read(&index)
@@ -200,8 +204,31 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .with_ipc_handler(move|r|{
             if let Ok(v)=serde_json::from_str(r.body()){let _=ipc.send_event(Action::Input(v));}
         }).with_html(html);
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     let web = builder.build(&window)?;
+    // macOS routes Cmd+C/V/X/A/Z and Cmd+Q through the menu bar, so Mote needs one.
+    #[cfg(target_os = "macos")]
+    let _menu = {
+        use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, accelerator::{Accelerator, Code, Modifiers}};
+        let quit = MenuItem::new("Quit Mote", true, Some(Accelerator::new(Some(Modifiers::SUPER), Code::KeyQ)));
+        let quit_id = quit.id().clone();
+        let menu = Menu::new();
+        let app = Submenu::with_items("Mote", true, &[&PredefinedMenuItem::hide(None), &PredefinedMenuItem::hide_others(None), &PredefinedMenuItem::separator(), &quit])?;
+        let edit = Submenu::with_items("Edit", true, &[
+            &PredefinedMenuItem::undo(None), &PredefinedMenuItem::redo(None), &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::cut(None), &PredefinedMenuItem::copy(None), &PredefinedMenuItem::paste(None), &PredefinedMenuItem::select_all(None),
+        ])?;
+        let win = Submenu::with_items("Window", true, &[&PredefinedMenuItem::minimize(None), &PredefinedMenuItem::fullscreen(None)])?;
+        menu.append_items(&[&app, &edit, &win])?;
+        menu.init_for_nsapp();
+        let p = std::sync::Mutex::new(proxy.clone());
+        MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+            if e.id == quit_id {
+                let _ = p.lock().unwrap().send_event(Action::Input(json!({"cmd":"close"})));
+            }
+        }));
+        menu
+    };
     #[cfg(target_os = "linux")]
     let web = {
         use tao::platform::unix::WindowExtUnix;

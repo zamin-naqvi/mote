@@ -10,6 +10,16 @@ def out(**k):
     print("MOTE " + json.dumps(k), flush=True)
 
 
+def best_device():
+    """NVIDIA CUDA, then Apple Metal (MPS), then the CPU."""
+    import torch
+    if torch.cuda.is_available():
+        return "cuda"
+    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 def main():
     args = json.loads(sys.argv[1])
     from ultralytics import YOLO, settings
@@ -17,11 +27,15 @@ def main():
     # No analytics or update checks; Mote runs offline.
     settings.update({"sync": False})
     task = args["task"]
+    device = best_device()
+    yolo_device = 0 if device == "cuda" else device
+    if task in ("predict", "train", "asr_train"):
+        out(type="device", device=device)
     if task == "predict":
         model = YOLO(args["model"])
         names = model.names
         for path in args["images"]:
-            r = model.predict(path, conf=args.get("conf", 0.25), imgsz=args.get("imgsz", 640), device="cpu", verbose=False)[0]
+            r = model.predict(path, conf=args.get("conf", 0.25), imgsz=args.get("imgsz", 640), device=yolo_device, verbose=False)[0]
             boxes = [[names[int(c)], *[round(float(v), 5) for v in b]] for c, b in zip(r.boxes.cls.tolist(), r.boxes.xywhn.tolist())]
             out(type="pred", image=os.path.basename(path), boxes=boxes)
     elif task == "train":
@@ -52,9 +66,9 @@ def main():
         model.add_callback("on_train_epoch_start", epoch_start)
         model.add_callback("on_train_batch_end", batch_end)
         model.add_callback("on_fit_epoch_end", epoch_end)
-        model.train(data=args["data"], epochs=args["epochs"], imgsz=args["imgsz"], batch=args.get("batch", 8),
-                    device="cpu", project=args["project"], name="run", exist_ok=True, plots=False,
-                    workers=0, amp=False, verbose=False, patience=max(10, args["epochs"] // 3))
+        model.train(data=args["data"], epochs=args["epochs"], imgsz=args["imgsz"], batch=args.get("batch", 8) * (2 if device == "cuda" else 1),
+                    device=yolo_device, project=args["project"], name="run", exist_ok=True, plots=False,
+                    workers=0, amp=device == "cuda", verbose=False, patience=max(10, args["epochs"] // 3))
         out(type="trained", best=str(model.trainer.best), last=str(model.trainer.last))
     elif task == "export":
         model = YOLO(args["model"])
@@ -65,7 +79,7 @@ def main():
         snapshot_download(args["repo"], local_dir=args["dir"], allow_patterns=["*.json", "*.txt", "*.safetensors"])
         out(type="fetched", dir=args["dir"])
     elif task == "asr_train":
-        asr_train(args)
+        asr_train(args, device)
     elif task == "check":
         import torch
         import ultralytics
@@ -105,7 +119,7 @@ def wer(refs, hyps):
     return errors / max(total, 1)
 
 
-def asr_train(args):
+def asr_train(args, device="cpu"):
     import random
     import torch
     from transformers import WhisperForConditionalGeneration, WhisperProcessor
@@ -113,7 +127,7 @@ def asr_train(args):
     torch.set_num_threads(max(1, os.cpu_count() or 4))
     base, lang = args["base"], args.get("lang") or None
     proc = WhisperProcessor.from_pretrained(base)
-    model = WhisperForConditionalGeneration.from_pretrained(base)
+    model = WhisperForConditionalGeneration.from_pretrained(base).to(device)
     model.generation_config.forced_decoder_ids = None
     model.config.forced_decoder_ids = None
     tok = proc.tokenizer
@@ -126,7 +140,7 @@ def asr_train(args):
     if not val:
         val = train[: min(4, len(train))]
     audio = {c["wav"]: read_wav(c["wav"]) for c in clips}
-    feats = lambda batch: proc.feature_extractor([audio[c["wav"]] for c in batch], sampling_rate=16000, return_tensors="pt").input_features
+    feats = lambda batch: proc.feature_extractor([audio[c["wav"]] for c in batch], sampling_rate=16000, return_tensors="pt").input_features.to(device)
     gen_kwargs = {"task": "transcribe", "max_new_tokens": 200}
     if lang:
         gen_kwargs["language"] = lang
@@ -170,7 +184,7 @@ def asr_train(args):
             for i, c in enumerate(batch):
                 ids = labels_for[c["wav"]]
                 labels[i, :len(ids)] = torch.tensor(ids)
-            loss = model(input_features=feats(batch), labels=labels).loss
+            loss = model(input_features=feats(batch), labels=labels.to(device)).loss
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
@@ -182,7 +196,7 @@ def asr_train(args):
     after, hyps = evaluate("after")
     out(type="result", before=before, after=after, examples=[{"text": c["text"], "heard": h} for c, h in list(zip(val, hyps))[:5]])
     os.makedirs(args["out"], exist_ok=True)
-    write_ggml(model, proc, base, os.path.join(args["out"], "model.bin"))
+    write_ggml(model.to("cpu"), proc, base, os.path.join(args["out"], "model.bin"))
     out(type="converted", path=os.path.join(args["out"], "model.bin"))
 
 

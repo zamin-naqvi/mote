@@ -316,6 +316,7 @@ window.receive=e=>{
   if('compact' in settings){settings.kv=settings.compact?'q8_0':'f16';delete settings.compact}
   if(!settings.kvAuto){settings.kv='auto';settings.kvAuto=true}
   if(!modes[settings.mode])settings.mode='general';
+  if(e.os==='macos'&&!e.state?.settings?.controls)settings.controls='mac';
   installedPacks=e.packs||installedPacks;
   whisper=e.whisper||[];version=e.version||'';
   if(settings.voiceModel&&!whisper.some(w=>w.path===settings.voiceModel))settings.voiceModel='';

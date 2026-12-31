@@ -183,8 +183,7 @@ pub fn open(policy: &Policy, target: &str) -> Result<String, String> {
     } else {
         plain(&policy.resolve(t, false)?).to_string_lossy().into_owned()
     };
-    let opener = if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
-    std::process::Command::new(opener).arg(&what).spawn().map_err(|e| e.to_string())?;
+    std::process::Command::new(crate::sys::opener()).arg(&what).spawn().map_err(|e| e.to_string())?;
     Ok(format!("Opened {what}"))
 }
 
@@ -440,8 +439,71 @@ pub mod sandbox {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub mod sandbox {
+    use std::{
+        io::Read,
+        path::{Path, PathBuf},
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    pub fn grant(_folder: &Path, _write: bool, _revoke: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn quote(p: &Path) -> String {
+        format!("\"{}\"", p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\""))
+    }
+    /// macOS Seatbelt: no network, no home folder except the shared folders.
+    pub fn run(command: &str, folders: &[PathBuf], write: bool, cwd: &Path, timeout: Duration) -> Result<(i64, String), String> {
+        let home = crate::sys::home().unwrap_or_default();
+        let shared: String = folders.iter().map(|f| format!(" (subpath {})", quote(f))).collect();
+        let profile = format!(
+            "(version 1)(allow default)(deny network*)(deny file-read* file-write* (subpath {}))(allow file-read*{shared})(deny file-write*)(allow file-write* (subpath \"/private/tmp\") (subpath \"/private/var/folders\") (literal \"/dev/null\"){})",
+            quote(&home), if write { shared.clone() } else { String::new() });
+        let mut child = Command::new("/usr/bin/sandbox-exec").arg("-p").arg(profile).args(["/bin/sh", "-c", command])
+            .current_dir(cwd).env("HOME", cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+            .map_err(|e| format!("Could not start the sandbox. {e}"))?;
+        let mut out = child.stdout.take().unwrap();
+        let mut err = child.stderr.take().unwrap();
+        let a = std::thread::spawn(move || { let mut b = vec![]; let _ = out.by_ref().take(4 << 20).read_to_end(&mut b); b });
+        let b = std::thread::spawn(move || { let mut b = vec![]; let _ = err.by_ref().take(1 << 20).read_to_end(&mut b); b });
+        let start = Instant::now();
+        let code = loop {
+            if let Ok(Some(s)) = child.try_wait() {
+                break s.code().unwrap_or(-1) as i64;
+            }
+            if start.elapsed() > timeout {
+                let _ = child.kill();
+                let _ = child.wait();
+                break -1;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let mut text = String::from_utf8_lossy(&a.join().unwrap_or_default()).into_owned();
+        text += &String::from_utf8_lossy(&b.join().unwrap_or_default());
+        if code == -1 && start.elapsed() > timeout {
+            text += &format!("\n(stopped after {} seconds)", timeout.as_secs());
+        }
+        Ok((code, text))
+    }
+}
+
 /// Screen control for computer use. Coordinates are in screenshot pixels.
 pub mod screen {
+    #[cfg(target_os = "macos")]
+    const MAC: &str = "Computer use is not available on macOS yet.";
+    #[cfg(target_os = "macos")]
+    fn size() -> Result<(u32, u32), String> { Err(MAC.into()) }
+    #[cfg(target_os = "macos")]
+    fn grab() -> Result<(Vec<u8>, u32, u32, bool), String> { Err(MAC.into()) }
+    #[cfg(target_os = "macos")]
+    pub fn click(_x: u32, _y: u32, _button: &str, _double: bool) -> Result<(), String> { Err(MAC.into()) }
+    #[cfg(target_os = "macos")]
+    pub fn scroll(_x: u32, _y: u32, _amount: i32) -> Result<(), String> { Err(MAC.into()) }
+    #[cfg(target_os = "macos")]
+    pub fn type_text(_text: &str) -> Result<(), String> { Err(MAC.into()) }
+    #[cfg(target_os = "macos")]
+    pub fn press(_keys: &str) -> Result<(), String> { Err(MAC.into()) }
     use super::*;
     pub const WIDTH: u32 = 1280;
     fn encode(rgb: &[u8], w: u32, h: u32) -> Result<String, String> {

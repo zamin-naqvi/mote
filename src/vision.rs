@@ -20,8 +20,22 @@ use std::{
 const UV_VERSION: &str = "0.14.0";
 #[cfg(windows)]
 const UV_ASSET: (&str, &str) = ("uv-x86_64-pc-windows-msvc.zip", "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f");
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 const UV_ASSET: (&str, &str) = ("uv-x86_64-unknown-linux-gnu.tar.gz", "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9");
+#[cfg(target_os = "macos")]
+const UV_ASSET: (&str, &str) = ("uv-aarch64-apple-darwin.tar.gz", "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1");
+/// PyTorch build for this PC: CUDA on NVIDIA GPUs (Metal/MPS is built into the macOS wheels),
+/// otherwise the smaller CPU build.
+fn torch_index() -> &'static str {
+    if cfg!(target_os = "macos") {
+        return "https://download.pytorch.org/whl/cpu";
+    }
+    let mut cmd = Command::new("nvidia-smi");
+    crate::sys::background(&mut cmd, Path::new("nvidia-smi"));
+    let nvidia = cmd.arg("-L").stdout(Stdio::piped()).stderr(Stdio::null()).output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("GPU"));
+    if nvidia { "https://download.pytorch.org/whl/cu126" } else { "https://download.pytorch.org/whl/cpu" }
+}
 const WEIGHTS_URL: &str = "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt";
 const PACKAGES: &[&str] = &["torch", "torchvision", "ultralytics>=8.3,<9", "onnx", "onnxslim", "onnxruntime"];
 const WORKER: &str = include_str!("yolo_worker.py");
@@ -480,10 +494,11 @@ impl Worker {
             cmd.arg("venv").arg(tools.join("env")).args(["--python", "3.12", "--relocatable", "--seed"]);
             self.run(cmd, &mut |l| emit(json!({"type":"vSetupProgress","text":format!("Python · {}", l.trim())})))?;
         }
-        emit(json!({"type":"vSetupProgress","text":"Installing PyTorch and YOLO (about 1 GB, this takes a few minutes)"}));
+        let index = torch_index();
+        emit(json!({"type":"vSetupProgress","text":if index.ends_with("cpu") { "Installing PyTorch and YOLO (about 1 GB, this takes a few minutes)" } else { "Installing PyTorch with NVIDIA CUDA and YOLO (about 3 GB, this takes a while)" }}));
         let mut cmd = Command::new(&uv);
         uv_env(&mut cmd);
-        cmd.args(["pip", "install", "--python"]).arg(v.python()).arg("--target").arg(v.site_packages()).args(PACKAGES).args(["--extra-index-url", "https://download.pytorch.org/whl/cpu"]);
+        cmd.args(["pip", "install", "--python"]).arg(v.python()).arg("--target").arg(v.site_packages()).args(PACKAGES).args(["--extra-index-url", index]);
         self.run(cmd, &mut |l| {
             let l = l.trim();
             if !l.is_empty() {
