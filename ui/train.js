@@ -3,7 +3,8 @@ const train={tab:'Datasets',list:[],id:'',ds:null,filter:'all',page:0,saveTimer:
  job:{model:'',dataset:'',epochs:3,lr:1e-4,context:512,name:''},run:null,done:null,
  label:null,teach:null,pendingOpen:''};
 const TRAIN_PAGE=30;
-const trainTabs=['Datasets','Fine-tune'];
+const VIS_TAB='Images & video';
+const trainTabs=['Datasets','Fine-tune',VIS_TAB];
 const dsNew=(name='New dataset')=>({name,labels:[],system:'',rows:[],updated:Date.now()});
 const dsId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function dsSaveSoon(){
@@ -22,9 +23,9 @@ function openTraining(){
  paintTraining();
 }
 function paintTraining(){
- const body=train.tab==='Datasets'?(train.ds?datasetEditor():datasetList()):fineTunePanel();
- showPage('training','Training','<p>Teach a model your own facts, style or labels. Your data never leaves this PC.</p><div class="subline">'+tabs(trainTabs,train.tab,'trainTab')+'</div>'+body);
- bindTraining();
+ const body=train.tab===VIS_TAB?visionPanel():train.tab==='Datasets'?(train.ds?datasetEditor():datasetList()):fineTunePanel();
+ showPage('training','Training','<p>Teach models your own facts, style, labels or objects. Your data never leaves this PC.</p><div class="subline">'+tabs(trainTabs,train.tab,'trainTab')+'</div>'+body);
+ bindTraining();bindVision();
 }
 function datasetList(){
  const cards=train.list.map(d=>'<div class="pack"><div class="pack-top"><b>'+esc(d.name||'Untitled')+'</b>'+(d.id===settings.teach?'<em>Used in chats</em>':'')+'</div><p>'+d.rows.toLocaleString()+' examples'+(d.labels?.length?' · '+d.labelled+' labelled · '+esc(d.labels.join(', ')):'')+'</p><div class="pack-foot"><span>'+(d.updated?new Date(d.updated).toLocaleDateString():'')+'</span><span><button class="icon" title="Delete dataset" data-action="dsDelete" data-key="'+esc(d.id)+'">'+icon('x')+'</button><button class="soft" data-action="dsOpen" data-key="'+esc(d.id)+'">Open</button></span></div></div>').join('');

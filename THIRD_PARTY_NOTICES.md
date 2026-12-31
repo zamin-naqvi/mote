@@ -14,8 +14,22 @@ Mote bundles or downloads the following open-source software and models. Each is
 | [KaTeX](https://katex.org) | Math in replies | MIT |
 | [Urbanist](https://github.com/coreyhu/Urbanist) font | App title and headings | SIL Open Font License 1.1 |
 | LLVM OpenMP | Used by llama.cpp | Apache 2.0 with LLVM exception |
+| llama.cpp `llama-finetune` and `llama-quantize` | Fine-tuning in Training | MIT |
 | [tao](https://github.com/tauri-apps/tao), [wry](https://github.com/tauri-apps/wry), [cpal](https://github.com/RustAudio/cpal) and other Rust crates | Desktop shell, web view, audio | MIT / Apache 2.0 |
 | New chat button design from [Uiverse.io by Spacious74](https://uiverse.io/Spacious74/helpless-tiger-55) | Sidebar button | MIT |
+
+## Downloaded on request
+
+Pressing **Set up** for YOLO in Training downloads these into Mote's data folder. They are not part of Mote's installer.
+
+| Component | Use in Mote | License |
+| --- | --- | --- |
+| [Ultralytics YOLO](https://github.com/ultralytics/ultralytics) and YOLOv8n weights | Image labelling, training and export | AGPL-3.0 (commercial licenses from Ultralytics) |
+| [PyTorch](https://pytorch.org) (CPU) and torchvision | Used by YOLO | BSD-3-Clause |
+| [uv](https://github.com/astral-sh/uv) and a [python-build-standalone](https://github.com/astral-sh/python-build-standalone) Python 3.12 | Installs and runs YOLO | MIT / Apache 2.0, PSF |
+| ONNX, onnxslim, ONNX Runtime | ONNX export | Apache 2.0 / MIT |
+
+Models you train with YOLO are subject to the AGPL-3.0 terms of Ultralytics unless you have a commercial license from Ultralytics.
 
 ## Bundled model
 

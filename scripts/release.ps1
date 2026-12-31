@@ -14,6 +14,8 @@ Set-Location (Split-Path $PSScriptRoot)
 $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
 
 & "$PSScriptRoot\setup.ps1" -NoModel
+# Training needs llama-finetune, which llama.cpp does not ship prebuilt.
+if (!(Test-Path Mote/runtime/llama-finetune.exe)) { & "$PSScriptRoot\build-finetune.ps1" }
 Invoke-Native cargo test --release --locked
 
 $stage = 'dist/stage'

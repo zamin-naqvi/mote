@@ -8,6 +8,7 @@ mod media;
 mod sys;
 mod tools;
 mod train;
+mod vision;
 mod voice;
 fn main() {
     if let Err(error) = desktop::run() {

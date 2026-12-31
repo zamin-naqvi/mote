@@ -172,6 +172,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .replace("/*PACKS*/", include_str!("../ui/packs.js"))
         .replace("/*STUDIO*/", include_str!("../ui/studio.js"))
         .replace("/*TRAIN*/", include_str!("../ui/train.js"))
+        .replace("/*VISION*/", include_str!("../ui/vision.js"))
         .replace("/*LEGAL*/", include_str!("../ui/legal.js"))
         .replace("/*LEGALDATA*/", &format!("const LEGAL={};", json!({"privacy":include_str!("../PRIVACY.md"),"terms":include_str!("../TERMS.md"),"notices":include_str!("../THIRD_PARTY_NOTICES.md")})))
         .replace("/*URBANIST*/", include_str!("../ui/vendor/urbanist.css"))
@@ -213,6 +214,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let voice_job = crate::media::Job::default();
     let datasets_dir = data.join("datasets");
     let trainer = crate::train::Trainer::default();
+    let yolo = crate::vision::Worker::default();
+    let vision_data = data.clone();
+    let vision = move || crate::vision::Vision::new(&vision_data);
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         let _keep_context = &context;
@@ -223,6 +227,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ..
             } => {
                 trainer.cancel();
+                yolo.cancel();
                 engine.unload();
                 *flow = ControlFlow::Exit;
             }
@@ -468,6 +473,93 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 "trainCancel" => trainer.cancel(),
+                "vStatus" => {
+                    let v = vision();
+                    output(&proxy, json!({"type":"vStatus","ready":v.ready(),"busy":yolo.busy(),"sets":v.list(),"models":v.trained()}));
+                }
+                "vSetup" if !online => output(&proxy, json!({"type":"vSetupDone","error":OFFLINE})),
+                "vSetup" => {
+                    let p = proxy.clone();
+                    if let Err(e) = yolo.setup(vision(), move |v| output(&p, v)) {
+                        output(&proxy, json!({"type":"vSetupDone","error":e}));
+                    }
+                }
+                "vLoad" => {
+                    let id = v["id"].as_str().unwrap_or_default().to_owned();
+                    let (p, root) = (proxy.clone(), data.clone());
+                    thread::spawn(move || output(&p, json!({"type":"vSet","id":id,"data":crate::vision::Vision::new(&root).load(&id)})));
+                }
+                "vSave" => {
+                    if let Err(e) = vision().save(v["id"].as_str().unwrap_or_default(), &v["data"]) {
+                        notice(&proxy, format!("Could not save the dataset. {e}"));
+                    }
+                }
+                "vRemove" => {
+                    vision().remove(v["id"].as_str().unwrap_or_default());
+                    let v = vision();
+                    output(&proxy, json!({"type":"vStatus","ready":v.ready(),"busy":yolo.busy(),"sets":v.list(),"models":v.trained()}));
+                }
+                "vAdd" => {
+                    let s = |k: &str| v[k].as_str().unwrap_or_default();
+                    let r = vision().add_image(s("id"), s("file"), s("data"), s("thumb"));
+                    output(&proxy, json!({"type":"vAdded","id":s("id"),"file":s("file"),"error":r.err()}));
+                }
+                "vRemoveImage" => vision().remove_image(v["id"].as_str().unwrap_or_default(), v["file"].as_str().unwrap_or_default()),
+                "vImage" => {
+                    let s = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
+                    let (p, root, id, file) = (proxy.clone(), data.clone(), s("id"), s("file"));
+                    thread::spawn(move || output(&p, json!({"type":"vImage","id":id,"file":file,"data":crate::vision::Vision::new(&root).image(&id, &file)})));
+                }
+                "vPredict" => {
+                    let vi = vision();
+                    let id = v["id"].as_str().unwrap_or_default();
+                    let images: Vec<PathBuf> = v["files"].as_array().into_iter().flatten().filter_map(|f| vi.image_path(id, f.as_str()?)).take(5000).collect();
+                    let p = proxy.clone();
+                    let result = vi.model_path(v["model"].as_str().unwrap_or_default()).ok_or_else(|| "Pick a YOLO model.".to_string())
+                        .and_then(|m| yolo.predict(vi, m, images, v["conf"].as_f64().unwrap_or(0.35).clamp(0.05, 0.95), move |v| output(&p, v)));
+                    if let Err(e) = result {
+                        output(&proxy, json!({"type":"vPredictDone","error":e}));
+                    }
+                }
+                "vTrain" => {
+                    let vi = vision();
+                    let p = proxy.clone();
+                    let result = vi.model_path(v["base"].as_str().unwrap_or("yolov8n")).ok_or_else(|| "The base model is missing. Run YOLO setup again.".to_string()).and_then(|base| {
+                        yolo.train(vi, v["id"].as_str().unwrap_or_default().to_owned(), base, v["epochs"].as_u64().unwrap_or(30).clamp(1, 300) as u32,
+                            v["imgsz"].as_u64().unwrap_or(640).clamp(160, 1280) as u32 / 32 * 32, v["name"].as_str().unwrap_or("yolo-model").to_owned(), move |v| output(&p, v))
+                    });
+                    if let Err(e) = result {
+                        output(&proxy, json!({"type":"vTrainDone","error":e}));
+                    }
+                }
+                "vExport" => {
+                    let vi = vision();
+                    let p = proxy.clone();
+                    let result = vi.model_path(v["name"].as_str().unwrap_or_default()).ok_or_else(|| "Model not found.".to_string())
+                        .and_then(|m| yolo.export(vi, m, v["format"].as_str().unwrap_or("onnx").to_owned(), move |v| output(&p, v)));
+                    if let Err(e) = result {
+                        output(&proxy, json!({"type":"vExportDone","error":e}));
+                    }
+                }
+                "vSaveAs" => {
+                    let root = vision().models();
+                    let src = v["path"].as_str().map(PathBuf::from).filter(|s| s.starts_with(&root) && s.is_file());
+                    if let Some(src) = src {
+                        let ext = src.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+                        if let Some(to) = rfd::FileDialog::new().set_parent(&window).set_file_name(src.file_name().unwrap().to_string_lossy()).add_filter(&ext, &[&ext]).save_file() {
+                            match fs::copy(&src, &to) {
+                                Ok(_) => notice(&proxy, format!("Saved {}", to.display())),
+                                Err(e) => notice(&proxy, format!("Could not save. {e}")),
+                            }
+                        }
+                    }
+                }
+                "vModelRemove" => {
+                    vision().remove_model(v["name"].as_str().unwrap_or_default());
+                    let v = vision();
+                    output(&proxy, json!({"type":"vStatus","ready":v.ready(),"busy":yolo.busy(),"sets":v.list(),"models":v.trained()}));
+                }
+                "vCancel" => yolo.cancel(),
                 "voiceStop" => voice.stop(),
                 "voiceCancel" => voice.cancel(),
                 "export" => {
@@ -617,6 +709,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "close" => {
                     trainer.cancel();
+                    yolo.cancel();
                     voice.cancel();
                     image_job.cancel();
                     engine.unload();

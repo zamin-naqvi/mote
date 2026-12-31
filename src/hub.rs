@@ -22,7 +22,7 @@ type Result<T> = std::result::Result<T, String>;
 fn err(e: impl ToString) -> String {
     e.to_string()
 }
-fn client() -> Agent {
+pub(crate) fn client() -> Agent {
     Agent::config_builder()
         .https_only(true)
         .max_redirects(6)
