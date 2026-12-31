@@ -1,0 +1,41 @@
+name: macOS build
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Upload the .dmg to the GitHub release v<version> (leave empty to only build)
+        required: false
+        default: ""
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+            target/macos-pkg/downloads
+          key: macos-${{ hashFiles('Cargo.lock', 'scripts/build-macos.sh') }}
+          restore-keys: macos-
+      - name: Unit tests
+        run: cargo test --release --locked
+      - name: Build Mote.app and .dmg
+        run: bash scripts/build-macos.sh
+      - name: Smoke test (the UI starts, reports back and quits)
+        run: bash scripts/macos-check.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mote-macos-arm64
+          path: dist/*.dmg
+      - name: Upload to release
+        if: inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.release }}" dist/*.dmg --clobber
